@@ -289,7 +289,7 @@ func (e *Engine) askTools(r *run, s *scene) []tool {
 				Properties: map[string]any{
 					"teammate": str("The teammate's handle, as listed"),
 					"goal":     str("What you need, in a sentence or two"),
-					"context":  str("What they must know to do it well: facts, limits, what is already known"),
+					"context":  str("What they must know to do it well: facts, limits, what is already known. If they need a file from this chat, give its id."),
 					"wants":    str("What to give back, such as a table of prices with sources"),
 				},
 				Required: []string{"teammate", "goal", "context", "wants"},
@@ -388,7 +388,7 @@ func (e *Engine) ask(ctx context.Context, r *run, s *scene, input json.RawMessag
 	}
 	var q db.BotRequest
 	_, err = e.Chat.Post(ctx, chat.Draft{
-		Channel: r.channel.ID, Bot: &r.bot.ID, Status: "working",
+		Channel: r.channel.ID, Bot: &r.bot.ID, Status: "working", Thread: r.reply.ThreadID,
 		With: func(_ pgx.Tx, tx *db.Queries, m db.Message) (err error) {
 			if err = tx.AddTaskReply(ctx, db.AddTaskReplyParams{ReplyID: m.ID, TaskID: r.task.ID}); err != nil {
 				return err
@@ -459,7 +459,7 @@ func answered(who, answer string) string {
 func (e *Engine) handle(ctx context.Context, r *run, to *db.Bot, q *db.BotRequest) (string, bool) {
 	sub := &run{
 		task: r.task, meter: r.meter, channel: r.channel, bot: to, role: e.Catalog.Role(to.RoleID),
-		reply: &db.Message{ID: q.MessageID, ChannelID: r.channel.ID}, request: q, above: append(slices.Clone(r.above), r.bot.ID),
+		reply: &db.Message{ID: q.MessageID, ChannelID: r.channel.ID, ThreadID: r.reply.ThreadID}, request: q, above: append(slices.Clone(r.above), r.bot.ID),
 	}
 	most := askTime
 	if end, ok := ctx.Deadline(); ok {

@@ -46,6 +46,7 @@ type Server struct {
 	perAccount *auth.Limiter
 	perWriter  *auth.Limiter
 	perConnect *auth.Limiter
+	perSearch  *auth.Limiter
 }
 
 func (s *Server) Handler() http.Handler {
@@ -53,6 +54,7 @@ func (s *Server) Handler() http.Handler {
 	s.perAccount = auth.NewLimiter(10, 10*time.Minute)
 	s.perWriter = auth.NewLimiter(60, time.Minute)
 	s.perConnect = auth.NewLimiter(20, 10*time.Minute)
+	s.perSearch = auth.NewLimiter(120, time.Minute)
 
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
@@ -80,6 +82,9 @@ func (s *Server) Handler() http.Handler {
 		if c.FullPath() == workbookPath && c.Request.Method == "PUT" {
 			most = tools.MaxWorkbook
 		}
+		if c.FullPath() == uploadPath {
+			most = maxFile
+		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, most)
 		c.Header("Cache-Control", "no-store")
 	})
@@ -105,6 +110,9 @@ func (s *Server) Handler() http.Handler {
 	w.POST("/dms", s.openDM)
 	w.POST("/runners/pair", s.startPairing)
 	w.DELETE("/runners/:runner", s.removeRunner)
+	w.GET("/search", s.search)
+	w.GET("/notices", s.listNotices)
+	w.POST("/notices/read", s.readNotices)
 	w.GET("/notes", s.listNotes)
 	w.POST("/notes", s.addNote)
 	w.PUT("/notes/:note", s.changeNote)
@@ -131,6 +139,8 @@ func (s *Server) Handler() http.Handler {
 	ch.GET("/messages", s.listMessages)
 	ch.POST("/messages", s.postMessage)
 	ch.POST("/read", s.markRead)
+	ch.GET("/threads/:message", s.showThread)
+	ch.POST("/files", s.uploadFile)
 	ch.POST("/jobs", s.startJob)
 
 	j := u.Group("/jobs/:job", s.needJob)
@@ -138,6 +148,8 @@ func (s *Server) Handler() http.Handler {
 	j.POST("/start", s.approveJob)
 	j.POST("/stop", s.stopJob)
 
+	u.GET("/files/:file", s.showFile)
+	u.DELETE("/files/:file", s.deleteFile)
 	u.POST("/tasks/:task/stop", s.stopTask)
 	u.POST("/actions/:action/approve", s.decideAction(true))
 	u.POST("/actions/:action/decline", s.decideAction(false))
@@ -148,7 +160,10 @@ func (s *Server) Handler() http.Handler {
 	return http.NewCrossOriginProtection().Handler(r)
 }
 
-const workbookPath = "/api/workspaces/:workspace/workbooks/:category"
+const (
+	workbookPath = "/api/workspaces/:workspace/workbooks/:category"
+	uploadPath   = "/api/channels/:channel/files"
+)
 
 // runners lists the runner programs this server can hand out.
 func (s *Server) runners() []string {

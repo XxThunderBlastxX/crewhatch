@@ -1,12 +1,15 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Bookmark, Gauge, Hash, Laptop, ListChecks, LogOut, Plus, UserPlus } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Bell, Bookmark, Gauge, Hash, Laptop, ListChecks, LogOut, Plus, Search as Glass, UserPlus } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { call, type Channel } from "../api";
 import { Egg, Face } from "../ui";
 import { useTeam } from "./context";
 import { ActivityLog } from "./ActivityLog";
+import { Inbox } from "./Inbox";
 import { Limits } from "./Limits";
 import { Memory } from "./Memory";
+import { Search } from "./Search";
+import { useNotices } from "./notices";
 import { AddBot, Computers, Invite, NewChannel } from "./dialogs";
 
 function Section({ title, add, children }: { title: string; add?: { label: string; go: () => void }; children: ReactNode }) {
@@ -40,7 +43,15 @@ function Row({ active, unread, onClick, icon, name, end }: { active: boolean; un
 export function Sidebar({ current, open, onClose, onOpen }: { current: string; open: boolean; onClose: () => void; onOpen: (channel: string) => void }) {
   const { w, me, role, admin, other } = useTeam();
   const qc = useQueryClient();
-  const [dialog, setDialog] = useState<"channel" | "bot" | "invite" | "computers" | "activity" | "memory" | "limits" | null>(null);
+  const [dialog, setDialog] = useState<"channel" | "bot" | "invite" | "computers" | "activity" | "memory" | "limits" | "search" | "inbox" | null>(null);
+  const notices = useNotices(w.id).data?.unread ?? 0;
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k" && !document.querySelector("dialog[open]")) { e.preventDefault(); setDialog("search"); }
+    };
+    addEventListener("keydown", f);
+    return () => removeEventListener("keydown", f);
+  }, []);
   const dm = useMutation({
     mutationFn: (to: { bot_id?: string; user_id?: string }) => call<Channel>("POST", `/workspaces/${w.id}/dms`, to),
     onSuccess: async (c) => {
@@ -64,6 +75,10 @@ export function Sidebar({ current, open, onClose, onOpen }: { current: string; o
           <h1 className="min-w-0 truncate font-display text-lg font-bold">{w.name}</h1>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+          <ul className="mt-3 space-y-px">
+            <Row active={false} onClick={() => setDialog("search")} icon={<Glass size={17} />} name="Search" />
+            <Row active={false} onClick={() => setDialog("inbox")} icon={<Bell size={17} />} name="Notifications" end={notices > 0 && <span className="rounded-full bg-leaf px-2 text-sm font-semibold text-paper">{notices > 99 ? "99+" : notices}<span className="sr-only"> unread</span></span>} />
+          </ul>
           <Section title="Channels" add={{ label: "New channel", go: () => setDialog("channel") }}>
             {w.channels.filter((c) => c.kind === "channel").map((c) => (
               <Row key={c.id} active={c.id === current} unread={unread(c)} onClick={() => { onOpen(c.id); onClose(); }} icon={<Hash size={17} />} name={c.name} />
@@ -101,6 +116,8 @@ export function Sidebar({ current, open, onClose, onOpen }: { current: string; o
       {dialog === "bot" && <AddBot onClose={() => setDialog(null)} />}
       {dialog === "invite" && <Invite onClose={() => setDialog(null)} />}
       {dialog === "activity" && <ActivityLog onClose={() => setDialog(null)} />}
+      {dialog === "search" && <Search current={current} onClose={() => setDialog(null)} />}
+      {dialog === "inbox" && <Inbox onClose={() => setDialog(null)} />}
       {dialog === "memory" && <Memory onClose={() => setDialog(null)} />}
       {dialog === "limits" && <Limits onClose={() => setDialog(null)} />}
       {dialog === "computers" && <Computers onClose={() => setDialog(null)} />}

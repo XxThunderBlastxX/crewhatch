@@ -7,21 +7,43 @@ import Placeholder from "@tiptap/extension-placeholder";
 import Text from "@tiptap/extension-text";
 import { EditorContent, Extension, useEditor } from "@tiptap/react";
 import type { SuggestionProps } from "@tiptap/suggestion";
-import { SendHorizontal, SquareTerminal } from "lucide-react";
+import { Loader, Paperclip, SendHorizontal, SquareTerminal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Egg, Face } from "../ui";
+import { call, said, type FileInfo } from "../api";
+import { Egg, Face, Problem } from "../ui";
+import { size } from "./Files";
 import { useTeam } from "./context";
+
+type Upload = { key: number; name: string; size: number; done?: FileInfo; problem?: string };
+let uploads = 0;
+const most = { files: 10, bytes: 25 << 20 };
 
 type Pick = { id: string; label: string; color?: string; title?: string };
 
-export function Composer({ placeholder, draftKey, onSend, onJob }: { placeholder: string; draftKey: string; onSend: (body: string) => void; onJob?: () => void }) {
+export function Composer({ channel, placeholder, draftKey, onSend, onJob }: { channel: string; placeholder: string; draftKey: string; onSend: (body: string, files: FileInfo[]) => void; onJob?: () => void }) {
   const { w, me, role } = useTeam();
   const [menu, setMenu] = useState<{ items: Pick[]; at: number; pick: (p: Pick) => void } | null>(null);
   const [empty, setEmpty] = useState(true);
+  const [files, setFiles] = useState<Upload[]>([]);
+  const [over, setOver] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  // Files go up right away, so sending is quick. One that is never sent is
+  // removed by the server after a day.
+  function add(list: Iterable<File>) {
+    for (const f of [...list].slice(0, Math.max(0, most.files - files.length))) {
+      const key = ++uploads;
+      const change = (x: Partial<Upload>) => setFiles((all) => all.map((u) => (u.key === key ? { ...u, ...x } : u)));
+      const large = f.size > most.bytes;
+      setFiles((all) => [...all, { key, name: f.name, size: f.size, problem: large ? "Files can be up to 25 MB." : undefined }]);
+      if (!large) call<FileInfo>("POST", `/channels/${channel}/files?${new URLSearchParams({ name: f.name })}`, f).then((done) => change({ done }), (e) => change({ problem: said(e) }));
+    }
+  }
+  const busy = files.some((f) => !f.done && !f.problem);
+  const ready = files.flatMap((f) => f.done ?? []);
   // The editor is built once, so it reads the newest values through this.
-  const now = useRef({ menu, onSend, people: [] as Pick[] });
+  const now = useRef({ menu, onSend, people: [] as Pick[], add, busy, ready });
   now.current.menu = menu;
-  now.current.onSend = onSend;
+  Object.assign(now.current, { onSend, add, busy, ready });
   now.current.people = [
     ...w.bots.map((b) => ({ id: b.id, label: b.handle, color: role(b)?.color, title: role(b)?.title })),
     ...w.members.filter((m) => m.id !== me.id).map((m) => ({ id: m.id, label: m.name })),
@@ -62,7 +84,16 @@ export function Composer({ placeholder, draftKey, onSend, onJob }: { placeholder
         },
       }),
     ],
-    editorProps: { attributes: { class: "editor", role: "textbox", "aria-multiline": "true", "aria-label": placeholder } },
+    editorProps: { attributes: { class: "editor", role: "textbox", "aria-multiline": "true", "aria-label": placeholder },
+      handlePaste: (_, e) => {
+        // Copied spreadsheet cells arrive as text and a picture of them. The text is meant.
+        const list = e.clipboardData?.files;
+        if (!list?.length || e.clipboardData!.getData("text/plain")) return false;
+        now.current.add(list);
+        return true;
+      },
+      handleDrop: (_, e) => !!e.dataTransfer?.files.length, // the box around it takes them
+    },
     content: JSON.parse(sessionStorage.getItem(draftKey) ?? "null"),
     autofocus: matchMedia("(pointer: fine)").matches ? "end" : false,
     onCreate: ({ editor }) => setEmpty(!editor.getText().trim()),
@@ -77,8 +108,10 @@ export function Composer({ placeholder, draftKey, onSend, onJob }: { placeholder
   function submit() {
     const e = ref.current;
     const body = e?.getText({ blockSeparator: "\n" }).trim();
-    if (!e || !body) return;
-    now.current.onSend(body);
+    const { ready, busy } = now.current;
+    if (!e || busy || (!body && !ready.length)) return;
+    now.current.onSend(body ?? "", ready);
+    setFiles([]);
     e.commands.clearContent(true);
     e.commands.focus();
   }
@@ -94,11 +127,32 @@ export function Composer({ placeholder, draftKey, onSend, onJob }: { placeholder
           ))}
         </ul>
       )}
-      <div className="rounded-2xl border bg-raised focus-within:border-leaf">
+      <div
+        className={`rounded-2xl border bg-raised focus-within:border-leaf ${over ? "border-leaf bg-leaf-wash" : ""}`}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setOver(true); } }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => { setOver(false); if (e.dataTransfer.files.length) { e.preventDefault(); add(e.dataTransfer.files); } }}
+      >
+        {files.length > 0 && (
+          <ul aria-label="Files to send" className="flex flex-wrap gap-2 px-3 pt-3">
+            {files.map((f) => (
+              <li key={f.key} className="flex max-w-full items-center gap-2 rounded-lg border bg-paper py-1 pl-2.5 pr-1 text-sm">
+                {!f.done && !f.problem && <Loader size={14} className="shrink-0 animate-spin text-leaf" aria-label="Uploading" />}
+                <span className="min-w-0 truncate"><span className="font-medium">{f.name}</span> <span className="text-soft">{size(f.size)}</span></span>
+                <Problem>{f.problem}</Problem>
+                <button type="button" aria-label={`Remove ${f.name}`} onClick={() => { if (f.done) call("DELETE", `/files/${f.done.id}`).catch(() => {}); setFiles((all) => all.filter((x) => x.key !== f.key)); }} className="shrink-0 rounded-md p-1 text-soft hover:bg-nest hover:text-ink"><X size={14} /></button>
+              </li>
+            ))}
+          </ul>
+        )}
         <EditorContent editor={editor} />
         <div className="flex items-center justify-between gap-2 px-2 pb-2">
-          {onJob ? <button type="button" onClick={onJob} className="inline-flex items-center gap-2 rounded-lg px-2 py-1 text-sm font-medium text-soft hover:bg-nest hover:text-ink"><SquareTerminal size={17} />Start a coding job</button> : <span />}
-          <button type="button" aria-label="Send" onClick={submit} disabled={empty} className="rounded-lg bg-yolk p-2 text-yolk-ink disabled:bg-nest disabled:text-soft"><SendHorizontal size={18} /></button>
+          <div className="flex items-center gap-1">
+          <input ref={picker} type="file" multiple hidden onChange={(e) => { add(e.target.files ?? []); e.target.value = ""; }} />
+          <button type="button" onClick={() => picker.current?.click()} disabled={files.length >= most.files} aria-label="Add files" title="Add files" className="rounded-lg p-1.5 text-soft hover:bg-nest hover:text-ink disabled:opacity-50"><Paperclip size={17} /></button>
+          {onJob && <button type="button" onClick={onJob} className="inline-flex items-center gap-2 rounded-lg px-2 py-1 text-sm font-medium text-soft hover:bg-nest hover:text-ink"><SquareTerminal size={17} />Start a coding job</button>}
+          </div>
+          <button type="button" aria-label="Send" onClick={submit} disabled={busy || (empty && !ready.length)} className="rounded-lg bg-yolk p-2 text-yolk-ink disabled:bg-nest disabled:text-soft"><SendHorizontal size={18} /></button>
         </div>
       </div>
     </div>

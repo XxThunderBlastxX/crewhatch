@@ -799,7 +799,7 @@ func (q *Queries) ListRequestsForMessages(ctx context.Context, messageIds []uuid
 }
 
 const listTaskWorking = `-- name: ListTaskWorking :many
-SELECT m.id, m.channel_id, m.seq, m.rev, m.user_id, m.bot_id, m.body, m.status, m.client_id, m.created_at FROM task_replies r JOIN messages m ON m.id = r.reply_id WHERE r.task_id = $1 AND m.status = 'working'
+SELECT m.id, m.channel_id, m.seq, m.rev, m.user_id, m.bot_id, m.body, m.status, m.client_id, m.created_at, m.thread_id FROM task_replies r JOIN messages m ON m.id = r.reply_id WHERE r.task_id = $1 AND m.status = 'working'
 `
 
 func (q *Queries) ListTaskWorking(ctx context.Context, taskID uuid.UUID) ([]Message, error) {
@@ -822,6 +822,7 @@ func (q *Queries) ListTaskWorking(ctx context.Context, taskID uuid.UUID) ([]Mess
 			&i.Status,
 			&i.ClientID,
 			&i.CreatedAt,
+			&i.ThreadID,
 		); err != nil {
 			return nil, err
 		}
@@ -995,7 +996,7 @@ func (q *Queries) StopTask(ctx context.Context, arg StopTaskParams) (Task, error
 }
 
 const touchMessage = `-- name: TouchMessage :one
-UPDATE messages SET rev = $2 WHERE id = $1 RETURNING id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at
+UPDATE messages SET rev = $2 WHERE id = $1 RETURNING id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at, thread_id
 `
 
 type TouchMessageParams struct {
@@ -1017,6 +1018,7 @@ func (q *Queries) TouchMessage(ctx context.Context, arg TouchMessageParams) (Mes
 		&i.Status,
 		&i.ClientID,
 		&i.CreatedAt,
+		&i.ThreadID,
 	)
 	return i, err
 }

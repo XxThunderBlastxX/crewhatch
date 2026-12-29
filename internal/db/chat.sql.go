@@ -40,6 +40,32 @@ func (q *Queries) AddChannelUser(ctx context.Context, arg AddChannelUserParams) 
 	return err
 }
 
+const attachFile = `-- name: AttachFile :execrows
+UPDATE files SET message_id = $2, n = $3 WHERE id = $1 AND user_id = $4 AND channel_id = $5 AND message_id IS NULL AND NOT deleted
+`
+
+type AttachFileParams struct {
+	ID        uuid.UUID  `json:"id"`
+	MessageID *uuid.UUID `json:"message_id"`
+	N         int32      `json:"n"`
+	UserID    uuid.UUID  `json:"user_id"`
+	ChannelID uuid.UUID  `json:"channel_id"`
+}
+
+func (q *Queries) AttachFile(ctx context.Context, arg AttachFileParams) (int64, error) {
+	result, err := q.db.Exec(ctx, attachFile,
+		arg.ID,
+		arg.MessageID,
+		arg.N,
+		arg.UserID,
+		arg.ChannelID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const bumpChannel = `-- name: BumpChannel :one
 UPDATE channels SET last_rev = last_rev + 1 WHERE id = $1 RETURNING last_rev
 `
@@ -50,6 +76,22 @@ func (q *Queries) BumpChannel(ctx context.Context, id uuid.UUID) (int64, error) 
 	var last_rev int64
 	err := row.Scan(&last_rev)
 	return last_rev, err
+}
+
+const countUnreadNotices = `-- name: CountUnreadNotices :one
+SELECT count(*) FROM notices WHERE workspace_id = $1 AND user_id = $2 AND NOT read
+`
+
+type CountUnreadNoticesParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) CountUnreadNotices(ctx context.Context, arg CountUnreadNoticesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countUnreadNotices, arg.WorkspaceID, arg.UserID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const createChannel = `-- name: CreateChannel :one
@@ -83,6 +125,113 @@ func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) (C
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const createFile = `-- name: CreateFile :one
+INSERT INTO files (workspace_id, channel_id, user_id, name, kind, size) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, workspace_id, channel_id, user_id, message_id, n, name, kind, size, deleted, created_at
+`
+
+type CreateFileParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	ChannelID   uuid.UUID `json:"channel_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	Name        string    `json:"name"`
+	Kind        string    `json:"kind"`
+	Size        int64     `json:"size"`
+}
+
+func (q *Queries) CreateFile(ctx context.Context, arg CreateFileParams) (File, error) {
+	row := q.db.QueryRow(ctx, createFile,
+		arg.WorkspaceID,
+		arg.ChannelID,
+		arg.UserID,
+		arg.Name,
+		arg.Kind,
+		arg.Size,
+	)
+	var i File
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ChannelID,
+		&i.UserID,
+		&i.MessageID,
+		&i.N,
+		&i.Name,
+		&i.Kind,
+		&i.Size,
+		&i.Deleted,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const createFileData = `-- name: CreateFileData :exec
+INSERT INTO file_data (file_id, data) VALUES ($1, $2)
+`
+
+type CreateFileDataParams struct {
+	FileID uuid.UUID `json:"file_id"`
+	Data   []byte    `json:"data"`
+}
+
+func (q *Queries) CreateFileData(ctx context.Context, arg CreateFileDataParams) error {
+	_, err := q.db.Exec(ctx, createFileData, arg.FileID, arg.Data)
+	return err
+}
+
+const createNotice = `-- name: CreateNotice :one
+INSERT INTO notices (workspace_id, user_id, channel_id, message_id, kind) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (user_id, message_id) DO NOTHING RETURNING id, workspace_id, user_id, channel_id, message_id, kind, read, created_at
+`
+
+type CreateNoticeParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	ChannelID   uuid.UUID `json:"channel_id"`
+	MessageID   uuid.UUID `json:"message_id"`
+	Kind        string    `json:"kind"`
+}
+
+// A second reason to look at the same message doesn't count twice.
+func (q *Queries) CreateNotice(ctx context.Context, arg CreateNoticeParams) (Notice, error) {
+	row := q.db.QueryRow(ctx, createNotice,
+		arg.WorkspaceID,
+		arg.UserID,
+		arg.ChannelID,
+		arg.MessageID,
+		arg.Kind,
+	)
+	var i Notice
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.UserID,
+		&i.ChannelID,
+		&i.MessageID,
+		&i.Kind,
+		&i.Read,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const deleteFileData = `-- name: DeleteFileData :exec
+DELETE FROM file_data WHERE file_id = $1
+`
+
+func (q *Queries) DeleteFileData(ctx context.Context, fileID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteFileData, fileID)
+	return err
+}
+
+const deleteUnsentFiles = `-- name: DeleteUnsentFiles :exec
+DELETE FROM files WHERE message_id IS NULL AND created_at < now() - interval '1 day'
+`
+
+func (q *Queries) DeleteUnsentFiles(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteUnsentFiles)
+	return err
 }
 
 const ensureDM = `-- name: EnsureDM :one
@@ -134,8 +283,42 @@ func (q *Queries) GetChannel(ctx context.Context, id uuid.UUID) (Channel, error)
 	return i, err
 }
 
+const getFile = `-- name: GetFile :one
+SELECT id, workspace_id, channel_id, user_id, message_id, n, name, kind, size, deleted, created_at FROM files WHERE id = $1
+`
+
+func (q *Queries) GetFile(ctx context.Context, id uuid.UUID) (File, error) {
+	row := q.db.QueryRow(ctx, getFile, id)
+	var i File
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.ChannelID,
+		&i.UserID,
+		&i.MessageID,
+		&i.N,
+		&i.Name,
+		&i.Kind,
+		&i.Size,
+		&i.Deleted,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getFileData = `-- name: GetFileData :one
+SELECT data FROM file_data WHERE file_id = $1
+`
+
+func (q *Queries) GetFileData(ctx context.Context, fileID uuid.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getFileData, fileID)
+	var data []byte
+	err := row.Scan(&data)
+	return data, err
+}
+
 const getMessage = `-- name: GetMessage :one
-SELECT id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at FROM messages WHERE id = $1
+SELECT id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at, thread_id FROM messages WHERE id = $1
 `
 
 func (q *Queries) GetMessage(ctx context.Context, id uuid.UUID) (Message, error) {
@@ -152,12 +335,13 @@ func (q *Queries) GetMessage(ctx context.Context, id uuid.UUID) (Message, error)
 		&i.Status,
 		&i.ClientID,
 		&i.CreatedAt,
+		&i.ThreadID,
 	)
 	return i, err
 }
 
 const getMessageByClientID = `-- name: GetMessageByClientID :one
-SELECT id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at FROM messages WHERE channel_id = $1 AND user_id = $2 AND client_id = $3
+SELECT id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at, thread_id FROM messages WHERE channel_id = $1 AND user_id = $2 AND client_id = $3
 `
 
 type GetMessageByClientIDParams struct {
@@ -180,6 +364,7 @@ func (q *Queries) GetMessageByClientID(ctx context.Context, arg GetMessageByClie
 		&i.Status,
 		&i.ClientID,
 		&i.CreatedAt,
+		&i.ThreadID,
 	)
 	return i, err
 }
@@ -215,10 +400,10 @@ func (q *Queries) GetVisibleChannel(ctx context.Context, arg GetVisibleChannelPa
 }
 
 const insertMessage = `-- name: InsertMessage :one
-INSERT INTO messages (channel_id, seq, rev, user_id, bot_id, body, status, client_id)
+INSERT INTO messages (channel_id, seq, rev, user_id, bot_id, body, status, client_id, thread_id)
 VALUES ($1, (SELECT coalesce(max(m.seq), 0) + 1 FROM messages m WHERE m.channel_id = $1),
-    $2, $3, $4, $5, $6, $7)
-RETURNING id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at
+    $2, $3, $4, $5, $6, $7, $8)
+RETURNING id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at, thread_id
 `
 
 type InsertMessageParams struct {
@@ -229,6 +414,7 @@ type InsertMessageParams struct {
 	Body      string     `json:"body"`
 	Status    string     `json:"status"`
 	ClientID  *string    `json:"client_id"`
+	ThreadID  *uuid.UUID `json:"thread_id"`
 }
 
 func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (Message, error) {
@@ -240,6 +426,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		arg.Body,
 		arg.Status,
 		arg.ClientID,
+		arg.ThreadID,
 	)
 	var i Message
 	err := row.Scan(
@@ -253,6 +440,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		&i.Status,
 		&i.ClientID,
 		&i.CreatedAt,
+		&i.ThreadID,
 	)
 	return i, err
 }
@@ -312,8 +500,44 @@ func (q *Queries) ListChannelUsers(ctx context.Context, channelID uuid.UUID) ([]
 	return items, nil
 }
 
+const listFilesForMessages = `-- name: ListFilesForMessages :many
+SELECT id, workspace_id, channel_id, user_id, message_id, n, name, kind, size, deleted, created_at FROM files WHERE message_id = ANY($1::uuid[]) ORDER BY n
+`
+
+func (q *Queries) ListFilesForMessages(ctx context.Context, messageIds []uuid.UUID) ([]File, error) {
+	rows, err := q.db.Query(ctx, listFilesForMessages, messageIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []File{}
+	for rows.Next() {
+		var i File
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ChannelID,
+			&i.UserID,
+			&i.MessageID,
+			&i.N,
+			&i.Name,
+			&i.Kind,
+			&i.Size,
+			&i.Deleted,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMessages = `-- name: ListMessages :many
-SELECT id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at FROM messages WHERE channel_id = $1 AND seq < $2 ORDER BY seq DESC LIMIT $3
+SELECT id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at, thread_id FROM messages WHERE channel_id = $1 AND thread_id IS NULL AND seq < $2 ORDER BY seq DESC LIMIT $3
 `
 
 type ListMessagesParams struct {
@@ -322,6 +546,7 @@ type ListMessagesParams struct {
 	MaxRows   int32     `json:"max_rows"`
 }
 
+// The channel itself, without what was said in threads.
 func (q *Queries) ListMessages(ctx context.Context, arg ListMessagesParams) ([]Message, error) {
 	rows, err := q.db.Query(ctx, listMessages, arg.ChannelID, arg.BeforeSeq, arg.MaxRows)
 	if err != nil {
@@ -342,6 +567,7 @@ func (q *Queries) ListMessages(ctx context.Context, arg ListMessagesParams) ([]M
 			&i.Status,
 			&i.ClientID,
 			&i.CreatedAt,
+			&i.ThreadID,
 		); err != nil {
 			return nil, err
 		}
@@ -354,7 +580,7 @@ func (q *Queries) ListMessages(ctx context.Context, arg ListMessagesParams) ([]M
 }
 
 const listMessagesSince = `-- name: ListMessagesSince :many
-SELECT id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at FROM messages WHERE channel_id = $1 AND rev > $2 ORDER BY rev LIMIT $3
+SELECT id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at, thread_id FROM messages WHERE channel_id = $1 AND rev > $2 ORDER BY rev LIMIT $3
 `
 
 type ListMessagesSinceParams struct {
@@ -383,6 +609,173 @@ func (q *Queries) ListMessagesSince(ctx context.Context, arg ListMessagesSincePa
 			&i.Status,
 			&i.ClientID,
 			&i.CreatedAt,
+			&i.ThreadID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listNotices = `-- name: ListNotices :many
+SELECT n.id, n.workspace_id, n.user_id, n.channel_id, n.message_id, n.kind, n.read, n.created_at, msg.thread_id, msg.user_id AS from_user, msg.bot_id AS from_bot, msg.body FROM notices n
+JOIN messages msg ON msg.id = n.message_id
+WHERE n.workspace_id = $1 AND n.user_id = $2 ORDER BY n.created_at DESC LIMIT 60
+`
+
+type ListNoticesParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+type ListNoticesRow struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	UserID      uuid.UUID  `json:"user_id"`
+	ChannelID   uuid.UUID  `json:"channel_id"`
+	MessageID   uuid.UUID  `json:"message_id"`
+	Kind        string     `json:"kind"`
+	Read        bool       `json:"read"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ThreadID    *uuid.UUID `json:"thread_id"`
+	FromUser    *uuid.UUID `json:"from_user"`
+	FromBot     *uuid.UUID `json:"from_bot"`
+	Body        string     `json:"body"`
+}
+
+func (q *Queries) ListNotices(ctx context.Context, arg ListNoticesParams) ([]ListNoticesRow, error) {
+	rows, err := q.db.Query(ctx, listNotices, arg.WorkspaceID, arg.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNoticesRow{}
+	for rows.Next() {
+		var i ListNoticesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.UserID,
+			&i.ChannelID,
+			&i.MessageID,
+			&i.Kind,
+			&i.Read,
+			&i.CreatedAt,
+			&i.ThreadID,
+			&i.FromUser,
+			&i.FromBot,
+			&i.Body,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThread = `-- name: ListThread :many
+SELECT id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at, thread_id FROM messages WHERE thread_id = $1 AND seq < $2 ORDER BY seq DESC LIMIT $3
+`
+
+type ListThreadParams struct {
+	ThreadID  *uuid.UUID `json:"thread_id"`
+	BeforeSeq int64      `json:"before_seq"`
+	MaxRows   int32      `json:"max_rows"`
+}
+
+func (q *Queries) ListThread(ctx context.Context, arg ListThreadParams) ([]Message, error) {
+	rows, err := q.db.Query(ctx, listThread, arg.ThreadID, arg.BeforeSeq, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Message{}
+	for rows.Next() {
+		var i Message
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChannelID,
+			&i.Seq,
+			&i.Rev,
+			&i.UserID,
+			&i.BotID,
+			&i.Body,
+			&i.Status,
+			&i.ClientID,
+			&i.CreatedAt,
+			&i.ThreadID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadPeople = `-- name: ListThreadPeople :many
+SELECT DISTINCT user_id::uuid AS user_id FROM messages WHERE (id = $1 OR thread_id = $1) AND user_id IS NOT NULL
+`
+
+func (q *Queries) ListThreadPeople(ctx context.Context, threadID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listThreadPeople, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listThreadsForMessages = `-- name: ListThreadsForMessages :many
+SELECT thread_id::uuid AS thread_id, count(*) AS replies, max(created_at)::timestamptz AS last_at,
+    coalesce(array_agg(DISTINCT user_id) FILTER (WHERE user_id IS NOT NULL), '{}')::uuid[] AS user_ids,
+    coalesce(array_agg(DISTINCT bot_id) FILTER (WHERE bot_id IS NOT NULL), '{}')::uuid[] AS bot_ids
+FROM messages WHERE thread_id = ANY($1::uuid[]) GROUP BY thread_id
+`
+
+type ListThreadsForMessagesRow struct {
+	ThreadID uuid.UUID   `json:"thread_id"`
+	Replies  int64       `json:"replies"`
+	LastAt   time.Time   `json:"last_at"`
+	UserIds  []uuid.UUID `json:"user_ids"`
+	BotIds   []uuid.UUID `json:"bot_ids"`
+}
+
+func (q *Queries) ListThreadsForMessages(ctx context.Context, messageIds []uuid.UUID) ([]ListThreadsForMessagesRow, error) {
+	rows, err := q.db.Query(ctx, listThreadsForMessages, messageIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListThreadsForMessagesRow{}
+	for rows.Next() {
+		var i ListThreadsForMessagesRow
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.Replies,
+			&i.LastAt,
+			&i.UserIds,
+			&i.BotIds,
 		); err != nil {
 			return nil, err
 		}
@@ -397,7 +790,7 @@ func (q *Queries) ListMessagesSince(ctx context.Context, arg ListMessagesSincePa
 const listVisibleChannels = `-- name: ListVisibleChannels :many
 SELECT c.id, c.workspace_id, c.kind, c.name, c.topic, c.dm_key, c.last_rev, c.created_by, c.created_at,
     coalesce((SELECT r.last_seq FROM channel_reads r WHERE r.channel_id = c.id AND r.user_id = $1), 0)::bigint AS read_seq,
-    coalesce((SELECT max(msg.seq) FROM messages msg WHERE msg.channel_id = c.id), 0)::bigint AS top_seq,
+    coalesce((SELECT max(msg.seq) FROM messages msg WHERE msg.channel_id = c.id AND msg.thread_id IS NULL), 0)::bigint AS top_seq,
     coalesce((SELECT array_agg(cu.user_id) FROM channel_users cu WHERE cu.channel_id = c.id), '{}')::uuid[] AS user_ids,
     coalesce((SELECT array_agg(cb.bot_id) FROM channel_bots cb WHERE cb.channel_id = c.id), '{}')::uuid[] AS bot_ids
 FROM channels c
@@ -461,6 +854,15 @@ func (q *Queries) ListVisibleChannels(ctx context.Context, arg ListVisibleChanne
 	return items, nil
 }
 
+const markFileDeleted = `-- name: MarkFileDeleted :exec
+UPDATE files SET deleted = true WHERE id = $1
+`
+
+func (q *Queries) MarkFileDeleted(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, markFileDeleted, id)
+	return err
+}
+
 const markRead = `-- name: MarkRead :exec
 INSERT INTO channel_reads (channel_id, user_id, last_seq) VALUES ($1, $2, $3)
 ON CONFLICT (channel_id, user_id) DO UPDATE SET last_seq = greatest(channel_reads.last_seq, excluded.last_seq)
@@ -477,8 +879,195 @@ func (q *Queries) MarkRead(ctx context.Context, arg MarkReadParams) error {
 	return err
 }
 
+const readAllNotices = `-- name: ReadAllNotices :exec
+UPDATE notices SET read = true WHERE workspace_id = $1 AND user_id = $2 AND NOT read
+`
+
+type ReadAllNoticesParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) ReadAllNotices(ctx context.Context, arg ReadAllNoticesParams) error {
+	_, err := q.db.Exec(ctx, readAllNotices, arg.WorkspaceID, arg.UserID)
+	return err
+}
+
+const readNotices = `-- name: ReadNotices :execrows
+UPDATE notices n SET read = true FROM messages m
+WHERE m.id = n.message_id AND n.user_id = $1 AND n.channel_id = $2 AND NOT n.read AND m.seq <= $3
+    AND m.thread_id IS NOT DISTINCT FROM $4::uuid
+`
+
+type ReadNoticesParams struct {
+	UserID    uuid.UUID  `json:"user_id"`
+	ChannelID uuid.UUID  `json:"channel_id"`
+	Seq       int64      `json:"seq"`
+	ThreadID  *uuid.UUID `json:"thread_id"`
+}
+
+// Seeing a channel, or one of its threads, clears what pointed there.
+func (q *Queries) ReadNotices(ctx context.Context, arg ReadNoticesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, readNotices,
+		arg.UserID,
+		arg.ChannelID,
+		arg.Seq,
+		arg.ThreadID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const searchFiles = `-- name: SearchFiles :many
+SELECT f.id, f.workspace_id, f.channel_id, f.user_id, f.message_id, f.n, f.name, f.kind, f.size, f.deleted, f.created_at, msg.thread_id, msg.created_at AS sent_at FROM files f JOIN channels c ON c.id = f.channel_id
+JOIN messages msg ON msg.id = f.message_id
+JOIN members m ON m.workspace_id = c.workspace_id AND m.user_id = $1
+WHERE c.workspace_id = $2 AND (c.kind = 'channel' OR EXISTS (
+        SELECT 1 FROM channel_users cu WHERE cu.channel_id = c.id AND cu.user_id = $1))
+    AND ($3::uuid IS NULL OR c.id = $3)
+    AND NOT f.deleted AND f.name ILIKE ALL($4::text[])
+ORDER BY f.created_at DESC LIMIT 20
+`
+
+type SearchFilesParams struct {
+	UserID      uuid.UUID  `json:"user_id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	OnlyChannel *uuid.UUID `json:"only_channel"`
+	Words       []string   `json:"words"`
+}
+
+type SearchFilesRow struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	ChannelID   uuid.UUID  `json:"channel_id"`
+	UserID      uuid.UUID  `json:"user_id"`
+	MessageID   *uuid.UUID `json:"message_id"`
+	N           int32      `json:"n"`
+	Name        string     `json:"name"`
+	Kind        string     `json:"kind"`
+	Size        int64      `json:"size"`
+	Deleted     bool       `json:"deleted"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ThreadID    *uuid.UUID `json:"thread_id"`
+	SentAt      time.Time  `json:"sent_at"`
+}
+
+func (q *Queries) SearchFiles(ctx context.Context, arg SearchFilesParams) ([]SearchFilesRow, error) {
+	rows, err := q.db.Query(ctx, searchFiles,
+		arg.UserID,
+		arg.WorkspaceID,
+		arg.OnlyChannel,
+		arg.Words,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SearchFilesRow{}
+	for rows.Next() {
+		var i SearchFilesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ChannelID,
+			&i.UserID,
+			&i.MessageID,
+			&i.N,
+			&i.Name,
+			&i.Kind,
+			&i.Size,
+			&i.Deleted,
+			&i.CreatedAt,
+			&i.ThreadID,
+			&i.SentAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchMessages = `-- name: SearchMessages :many
+SELECT msg.id, msg.channel_id, msg.seq, msg.rev, msg.user_id, msg.bot_id, msg.body, msg.status, msg.client_id, msg.created_at, msg.thread_id FROM messages msg JOIN channels c ON c.id = msg.channel_id
+JOIN members m ON m.workspace_id = c.workspace_id AND m.user_id = $1
+WHERE c.workspace_id = $2 AND (c.kind = 'channel' OR EXISTS (
+        SELECT 1 FROM channel_users cu WHERE cu.channel_id = c.id AND cu.user_id = $1))
+    AND ($3::uuid IS NULL OR c.id = $3)
+    AND msg.status <> 'working' AND msg.body ILIKE $4::text AND msg.body ILIKE ALL($5::text[])
+    AND msg.created_at < $6
+ORDER BY msg.created_at DESC LIMIT $7
+`
+
+type SearchMessagesParams struct {
+	UserID      uuid.UUID  `json:"user_id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	OnlyChannel *uuid.UUID `json:"only_channel"`
+	Longest     string     `json:"longest"`
+	Words       []string   `json:"words"`
+	Before      time.Time  `json:"before"`
+	MaxRows     int32      `json:"max_rows"`
+}
+
+// longest is one of the words, on its own so the index can be used.
+func (q *Queries) SearchMessages(ctx context.Context, arg SearchMessagesParams) ([]Message, error) {
+	rows, err := q.db.Query(ctx, searchMessages,
+		arg.UserID,
+		arg.WorkspaceID,
+		arg.OnlyChannel,
+		arg.Longest,
+		arg.Words,
+		arg.Before,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Message{}
+	for rows.Next() {
+		var i Message
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChannelID,
+			&i.Seq,
+			&i.Rev,
+			&i.UserID,
+			&i.BotID,
+			&i.Body,
+			&i.Status,
+			&i.ClientID,
+			&i.CreatedAt,
+			&i.ThreadID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sumFiles = `-- name: SumFiles :one
+SELECT coalesce(sum(size), 0)::bigint FROM files WHERE workspace_id = $1 AND NOT deleted
+`
+
+func (q *Queries) SumFiles(ctx context.Context, workspaceID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, sumFiles, workspaceID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const updateMessage = `-- name: UpdateMessage :one
-UPDATE messages SET body = $2, status = $3, rev = $4 WHERE id = $1 RETURNING id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at
+UPDATE messages SET body = $2, status = $3, rev = $4 WHERE id = $1 RETURNING id, channel_id, seq, rev, user_id, bot_id, body, status, client_id, created_at, thread_id
 `
 
 type UpdateMessageParams struct {
@@ -507,6 +1096,7 @@ func (q *Queries) UpdateMessage(ctx context.Context, arg UpdateMessageParams) (M
 		&i.Status,
 		&i.ClientID,
 		&i.CreatedAt,
+		&i.ThreadID,
 	)
 	return i, err
 }

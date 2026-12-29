@@ -130,7 +130,8 @@ type Turn struct {
 	Channel *db.Channel
 	Bot     *db.Bot
 	User    uuid.UUID
-	Reply   uuid.UUID // the bot's message this belongs to
+	Reply   uuid.UUID  // the bot's message this belongs to
+	Thread  *uuid.UUID // the thread that message is in, if any
 }
 
 // category returns what a bot may do in one category, or why it can't. All
@@ -331,8 +332,8 @@ func (s *Service) use(ctx context.Context, t Turn, o Offer, input json.RawMessag
 		p.Status = "waiting"
 	}
 	var c db.ToolCall
-	_, err = s.Chat.Post(ctx, chat.Draft{
-		Channel: t.Channel.ID, Bot: &t.Bot.ID, Status: "working",
+	card, err := s.Chat.Post(ctx, chat.Draft{
+		Channel: t.Channel.ID, Bot: &t.Bot.ID, Status: "working", Thread: t.Thread,
 		With: func(_ pgx.Tx, q *db.Queries, m db.Message) (err error) {
 			p.MessageID = &m.ID
 			c, err = q.CreateToolCall(ctx, p)
@@ -343,6 +344,7 @@ func (s *Service) use(ctx context.Context, t Turn, o Offer, input json.RawMessag
 		return "", true, err
 	}
 	if now.asks() {
+		s.Chat.Notify(ctx, &card.Message, chat.Approval, t.User)
 		return "Not done yet. The person sees this below your reply, with a button to approve it. Don't call it again and don't say it is done. You get to carry on after they approve.", false, nil
 	}
 	return s.run(ctx, c, now)

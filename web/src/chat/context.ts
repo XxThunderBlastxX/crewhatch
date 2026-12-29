@@ -1,7 +1,11 @@
 import { createContext, useContext } from "react";
 import type { Bot, Catalog, Channel, Me, Member, Role, Workspace } from "../api";
 
-type Shared = { me: Me; w: Workspace; catalog: Catalog };
+type Shared = {
+  me: Me; w: Workspace; catalog: Catalog;
+  /** Opens a channel, and in it a thread or one message. */
+  go: (channel: string, thread?: string | null, message?: string) => void;
+};
 export const Context = createContext<Shared | null>(null);
 
 export function useTeam() {

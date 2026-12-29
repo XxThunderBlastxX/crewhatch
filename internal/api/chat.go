@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"slices"
@@ -38,13 +39,15 @@ func (s *Server) listMessages(c *gin.Context) {
 			rows, more = rows[:200], true
 		}
 	} else {
+		size, _ := strconv.Atoi(c.Query("limit")) // more at once, to get far back
+		size = min(max(size, page), 200)
 		before, _ := strconv.ParseInt(c.Query("before"), 10, 64)
 		if before <= 0 {
 			before = math.MaxInt64
 		}
-		rows, err = s.Q.ListMessages(c, db.ListMessagesParams{ChannelID: ch.ID, BeforeSeq: before, MaxRows: page + 1})
-		if len(rows) > page {
-			rows, more = rows[:page], true
+		rows, err = s.Q.ListMessages(c, db.ListMessagesParams{ChannelID: ch.ID, BeforeSeq: before, MaxRows: int32(size + 1)})
+		if len(rows) > size {
+			rows, more = rows[:size], true
 		}
 		slices.Reverse(rows)
 	}
@@ -64,14 +67,16 @@ func (s *Server) listMessages(c *gin.Context) {
 
 func (s *Server) postMessage(c *gin.Context) {
 	var in struct {
-		Body     string `json:"body"`
-		ClientID string `json:"client_id"`
+		Body     string      `json:"body"`
+		ClientID string      `json:"client_id"`
+		ThreadID *uuid.UUID  `json:"thread_id"`
+		Files    []uuid.UUID `json:"files"`
 	}
 	if !read(c, &in) {
 		return
 	}
 	in.Body = strings.TrimSpace(strings.ReplaceAll(in.Body, "\x00", ""))
-	if in.Body == "" || utf8.RuneCountInString(in.Body) > 20000 {
+	if in.Body == "" && len(in.Files) == 0 || utf8.RuneCountInString(in.Body) > 20000 {
 		refuse(c, 400, "Write a message of up to 20,000 characters.")
 		return
 	}
@@ -84,7 +89,34 @@ func (s *Server) postMessage(c *gin.Context) {
 		refuse(c, 429, "You're sending messages very fast. Wait a moment.")
 		return
 	}
-	m, err := s.Chat.Post(c, chat.Draft{Channel: ch.ID, User: &u, Body: in.Body, ClientID: &in.ClientID})
+	if len(in.Files) > maxFiles {
+		refuse(c, 400, fmt.Sprintf("Send up to %d files at once.", maxFiles))
+		return
+	}
+	if in.ThreadID != nil {
+		if _, ok := s.threadStart(c, *in.ThreadID); !ok {
+			return
+		}
+	}
+	m, err := s.Chat.Post(c, chat.Draft{
+		Channel: ch.ID, User: &u, Body: in.Body, ClientID: &in.ClientID, Thread: in.ThreadID,
+		With: func(_ pgx.Tx, q *db.Queries, m db.Message) error {
+			for i, id := range in.Files {
+				n, err := q.AttachFile(c, db.AttachFileParams{ID: id, MessageID: &m.ID, N: int32(i), UserID: u, ChannelID: ch.ID})
+				if err != nil {
+					return err
+				}
+				if n == 0 {
+					return errNoFile
+				}
+			}
+			return nil
+		},
+	})
+	if errors.Is(err, errNoFile) {
+		refuse(c, 400, "One of the files is gone. Add it again.")
+		return
+	}
 	if taken(err) {
 		// The browser sent it again after a lost answer. It is already here.
 		old, err := s.Q.GetMessageByClientID(c, db.GetMessageByClientIDParams{ChannelID: ch.ID, UserID: &u, ClientID: &in.ClientID})
@@ -92,13 +124,19 @@ func (s *Server) postMessage(c *gin.Context) {
 			fail(c, err)
 			return
 		}
-		c.JSON(200, chat.Message{Message: old})
+		views, err := s.Chat.Views(c, []db.Message{old})
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(200, views[0])
 		return
 	}
 	if err != nil {
 		fail(c, err)
 		return
 	}
+	s.tell(c, ch, m)
 	if err := s.Bots.Wake(c, ch, m); err != nil {
 		fail(c, err)
 		return
@@ -107,11 +145,21 @@ func (s *Server) postMessage(c *gin.Context) {
 }
 
 func (s *Server) markRead(c *gin.Context) {
-	var in struct{ Seq int64 }
+	var in struct {
+		Seq      int64      `json:"seq"`
+		ThreadID *uuid.UUID `json:"thread_id"` // set when a thread was read, not the channel
+	}
 	if !read(c, &in) {
 		return
 	}
-	if err := s.Q.MarkRead(c, db.MarkReadParams{ChannelID: channel(c).ID, UserID: me(c).ID, LastSeq: max(in.Seq, 0)}); err != nil {
+	var err error
+	if in.ThreadID == nil {
+		err = s.Q.MarkRead(c, db.MarkReadParams{ChannelID: channel(c).ID, UserID: me(c).ID, LastSeq: max(in.Seq, 0)})
+	}
+	if err == nil {
+		_, err = s.Q.ReadNotices(c, db.ReadNoticesParams{UserID: me(c).ID, ChannelID: channel(c).ID, Seq: in.Seq, ThreadID: in.ThreadID})
+	}
+	if err != nil {
 		fail(c, err)
 		return
 	}

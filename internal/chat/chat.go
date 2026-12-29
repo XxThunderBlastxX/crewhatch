@@ -4,6 +4,8 @@ package chat
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/google/uuid"
@@ -24,6 +26,9 @@ type Message struct {
 	Task    *db.Task       `json:"task,omitempty"`
 	Request *db.BotRequest `json:"request,omitempty"`
 	Notes   []db.Note      `json:"notes,omitempty"`
+	Files   []db.File      `json:"files,omitempty"`
+	// Thread is set on a message people replied to.
+	Thread *db.ListThreadsForMessagesRow `json:"thread,omitempty"`
 }
 
 // Job is the coding job a message carries.
@@ -79,6 +84,7 @@ type Draft struct {
 	Body     string
 	Status   string
 	ClientID *string
+	Thread   *uuid.UUID // the message whose thread this belongs in
 	// With runs in the same transaction, so a message and the work it starts
 	// are saved together or not at all.
 	With func(tx pgx.Tx, q *db.Queries, m db.Message) error
@@ -88,9 +94,9 @@ func (s *Service) Post(ctx context.Context, d Draft) (*Message, error) {
 	if d.Status == "" {
 		d.Status = "done"
 	}
-	return s.inChannel(ctx, d.Channel, func(tx pgx.Tx, q *db.Queries, rev int64) (*db.Message, error) {
+	posted, err := s.inChannel(ctx, d.Channel, func(tx pgx.Tx, q *db.Queries, rev int64) (*db.Message, error) {
 		m, err := q.InsertMessage(ctx, db.InsertMessageParams{
-			ChannelID: d.Channel, Rev: rev, UserID: d.User, BotID: d.Bot, Body: d.Body, Status: d.Status, ClientID: d.ClientID,
+			ChannelID: d.Channel, Rev: rev, UserID: d.User, BotID: d.Bot, Body: d.Body, Status: d.Status, ClientID: d.ClientID, ThreadID: d.Thread,
 		})
 		if err != nil {
 			return nil, err
@@ -102,6 +108,13 @@ func (s *Service) Post(ctx context.Context, d Draft) (*Message, error) {
 		}
 		return &m, nil
 	})
+	if err == nil && d.Thread != nil {
+		// Where the thread started shows how many replies there are.
+		if err := s.Touch(ctx, d.Channel, *d.Thread); err != nil {
+			slog.Error("a thread's first message wasn't updated", "error", err)
+		}
+	}
+	return posted, err
 }
 
 func (s *Service) Update(ctx context.Context, channel, id uuid.UUID, body, status string) (*Message, error) {
@@ -134,6 +147,25 @@ func (s *Service) Views(ctx context.Context, list []db.Message) ([]Message, erro
 		} else {
 			people = append(people, m.ID)
 		}
+	}
+	if len(list) == 0 {
+		return out, nil
+	}
+	everyone := append(slices.Clone(ids), people...)
+	threads, err := s.Q.ListThreadsForMessages(ctx, everyone)
+	if err != nil {
+		return nil, err
+	}
+	for i, t := range threads {
+		out[at[t.ThreadID]].Thread = &threads[i]
+	}
+	files, err := s.Q.ListFilesForMessages(ctx, everyone)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		m := &out[at[*f.MessageID]]
+		m.Files = append(m.Files, f)
 	}
 	if len(people) > 0 {
 		tasks, err := s.Q.ListTasksForMessages(ctx, people)

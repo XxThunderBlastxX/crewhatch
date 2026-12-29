@@ -29,6 +29,7 @@ type scene struct {
 	computers []db.Runner   // the asker's own, online now
 	memory    []db.Note     // what it was told to remember
 	levels    []string      // where it may save more
+	files     bool          // there is a file it could read
 	names     map[uuid.UUID]string
 	turns     []model.Turn
 }
@@ -57,7 +58,7 @@ func (e *Engine) scene(ctx context.Context, r *run) (*scene, error) {
 	if n := s.names[asker]; n != "" {
 		s.asker = n
 	}
-	s.turn = tools.Turn{Channel: c, Bot: r.bot, User: asker, Reply: r.reply.ID}
+	s.turn = tools.Turn{Channel: c, Bot: r.bot, User: asker, Reply: r.reply.ID, Thread: r.reply.ThreadID}
 	if s.offers, s.notes, err = e.Tools.Offers(ctx, s.turn); err != nil {
 		return nil, err
 	}
@@ -86,6 +87,7 @@ func (s *scene) readRequest(q *db.BotRequest, from string) {
 	if q.Wants != "" {
 		text += "\nGive back: " + q.Wants
 	}
+	s.files = anID.MatchString(text)
 	s.say(false, text)
 	if q.Reply != "" {
 		s.say(true, q.Question)
@@ -100,8 +102,19 @@ func (s *scene) readChannel(ctx context.Context, reply, to *db.Message) error {
 	if resumed {
 		upTo = reply.Seq // everything that was decided since, too
 	}
-	rows, err := e.Chat.Q.ListMessages(ctx, db.ListMessagesParams{ChannelID: c.ID, BeforeSeq: upTo, MaxRows: history})
-	if err != nil {
+	var rows []db.Message
+	var err error
+	if reply.ThreadID != nil {
+		// In a thread it reads that thread and what it started from.
+		if rows, err = e.Chat.Q.ListThread(ctx, db.ListThreadParams{ThreadID: reply.ThreadID, BeforeSeq: upTo, MaxRows: history}); err != nil {
+			return err
+		}
+		first, err := e.Chat.Q.GetMessage(ctx, *reply.ThreadID)
+		if err != nil {
+			return err
+		}
+		rows = append(rows, first)
+	} else if rows, err = e.Chat.Q.ListMessages(ctx, db.ListMessagesParams{ChannelID: c.ID, BeforeSeq: upTo, MaxRows: history}); err != nil {
 		return err
 	}
 	views, err := e.Chat.Views(ctx, rows)
@@ -127,6 +140,7 @@ func (s *scene) readChannel(ctx context.Context, reply, to *db.Message) error {
 			s.say(false, "[Crewhatch] "+requestLine(m.Request, names))
 			continue
 		}
+		text += s.fileLines(m.Files)
 		if m.Status == "working" && m.Job == nil || strings.TrimSpace(text) == "" {
 			continue
 		}
@@ -273,6 +287,9 @@ func (s *scene) system(t *run) string {
 		p("\nThis is a private chat with %s. Nobody else can read it.", s.asker)
 	} else {
 		p("\nYou are in the channel #%s, which the whole team can read. The newest message is from %s.", s.channel.Name, s.asker)
+	}
+	if t.reply.ThreadID != nil && t.request == nil {
+		p("You are answering in a thread under one message, so you see only that thread.")
 	}
 	return b.String()
 }

@@ -93,6 +93,25 @@ type Connection struct {
 	CreatedAt   time.Time  `json:"created_at"`
 }
 
+type File struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	ChannelID   uuid.UUID  `json:"channel_id"`
+	UserID      uuid.UUID  `json:"user_id"`
+	MessageID   *uuid.UUID `json:"message_id"`
+	N           int32      `json:"n"`
+	Name        string     `json:"name"`
+	Kind        string     `json:"kind"`
+	Size        int64      `json:"size"`
+	Deleted     bool       `json:"deleted"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+type FileDatum struct {
+	FileID uuid.UUID `json:"file_id"`
+	Data   []byte    `json:"data"`
+}
+
 type Invite struct {
 	ID          uuid.UUID `json:"id"`
 	WorkspaceID uuid.UUID `json:"workspace_id"`
@@ -158,6 +177,7 @@ type Message struct {
 	Status    string     `json:"status"`
 	ClientID  *string    `json:"client_id"`
 	CreatedAt time.Time  `json:"created_at"`
+	ThreadID  *uuid.UUID `json:"thread_id"`
 }
 
 type Note struct {
@@ -172,6 +192,17 @@ type Note struct {
 	SourceID    *uuid.UUID `json:"source_id"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+type Notice struct {
+	ID          uuid.UUID `json:"id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	ChannelID   uuid.UUID `json:"channel_id"`
+	MessageID   uuid.UUID `json:"message_id"`
+	Kind        string    `json:"kind"`
+	Read        bool      `json:"read"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type Runner struct {

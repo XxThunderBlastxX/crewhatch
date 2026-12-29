@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -118,14 +119,11 @@ func (e *Engine) Stop(ctx context.Context) error { return e.queue.Stop(ctx) }
 
 var mention = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_@.])@([\p{L}\p{N}_]+)`)
 
-// Tags inside code are examples, not calls for someone.
-var code = regexp.MustCompile("(?s)```.*?(?:```|$)|`[^`\n]*`")
-
 // Mentioned returns the bots tagged in a message, in the order they're tagged.
 func Mentioned(body string, list []db.Bot) []db.Bot {
 	var out []db.Bot
 	seen := map[uuid.UUID]bool{}
-	for _, m := range mention.FindAllStringSubmatch(code.ReplaceAllString(body, " "), -1) {
+	for _, m := range mention.FindAllStringSubmatch(chat.WithoutCode(body), -1) {
 		for _, b := range list {
 			if strings.EqualFold(b.Handle, m[1]) && !seen[b.ID] {
 				seen[b.ID] = true
@@ -158,7 +156,7 @@ func (e *Engine) Wake(ctx context.Context, c *db.Channel, m *chat.Message) error
 	var task db.Task
 	for i, b := range who {
 		_, err := e.Chat.Post(ctx, chat.Draft{
-			Channel: c.ID, Bot: &b.ID, Status: "working",
+			Channel: c.ID, Bot: &b.ID, Status: "working", Thread: m.ThreadID,
 			With: func(tx pgx.Tx, q *db.Queries, reply db.Message) (err error) {
 				if i == 0 {
 					task, err = q.CreateTask(ctx, db.CreateTaskParams{
@@ -270,7 +268,13 @@ func (e *Engine) answer(ctx context.Context, a ReplyArgs) error {
 	if strings.TrimSpace(text) == "" {
 		text = "I don't have anything to add."
 	}
-	if _, err = e.Chat.Update(after, channel.ID, reply.ID, text, "done"); err == nil {
+	said, err := e.Chat.Update(after, channel.ID, reply.ID, text, "done")
+	if err == nil {
+		e.Chat.Notify(after, &said.Message, chat.Answer, task.RequestedBy)
+		if people, err := e.Chat.Q.ListMembers(after, channel.WorkspaceID); err == nil {
+			// The person who asked already heard, so this adds only others.
+			e.Chat.Notify(after, &said.Message, chat.Mention, slices.DeleteFunc(chat.People(text, people), func(u uuid.UUID) bool { return u == task.RequestedBy })...)
+		}
 		e.carryOn(after, reply.ID) // someone may have approved while this was written
 		e.settle(after, task.ID)
 	}
@@ -305,7 +309,7 @@ func (e *Engine) think(ctx context.Context, r *run, s *scene) (string, error) {
 		req.Tools = append(req.Tools, t.Tool)
 		calls[t.Name] = t.call
 	}
-	if t := e.codingTool(r.channel, r.bot, r.task.RequestedBy, r.role, s.computers); t != nil {
+	if t := e.codingTool(r, s.computers); t != nil {
 		add(*t)
 	}
 	for _, o := range s.offers {
@@ -318,6 +322,9 @@ func (e *Engine) think(ctx context.Context, r *run, s *scene) (string, error) {
 	}
 	for _, t := range e.askTools(r, s) {
 		add(t)
+	}
+	if s.files {
+		add(e.fileTool(r))
 	}
 	if t := e.rememberTool(r, s); t != nil {
 		add(*t)
@@ -366,9 +373,13 @@ func (e *Engine) carryOn(ctx context.Context, reply uuid.UUID) {
 			return err
 		}
 		last := done[len(done)-1]
+		from, err := e.Chat.Q.GetMessage(ctx, reply)
+		if err != nil {
+			return err
+		}
 		var task db.Task
 		_, err = e.Chat.Post(ctx, chat.Draft{
-			Channel: last.ChannelID, Bot: &last.BotID, Status: "working",
+			Channel: last.ChannelID, Bot: &last.BotID, Status: "working", Thread: from.ThreadID,
 			With: func(tx pgx.Tx, q *db.Queries, m db.Message) error {
 				ends := time.Now().Add(taskTime)
 				var err error
@@ -425,19 +436,24 @@ func (e *Engine) fail(ctx context.Context, reply uuid.UUID, said string, cause e
 		}
 		return
 	}
-	if _, err := e.Chat.Update(ctx, m.ChannelID, reply, body, status); err != nil {
+	ended, err := e.Chat.Update(ctx, m.ChannelID, reply, body, status)
+	if err != nil {
 		slog.Error("couldn't mark a reply as failed", "error", err)
 	}
-	if t, err := e.Chat.Q.GetTaskOfReply(ctx, reply); err == nil {
+	if t, e2 := e.Chat.Q.GetTaskOfReply(ctx, reply); e2 == nil {
+		if err == nil && status == "error" {
+			e.Chat.Notify(ctx, &ended.Message, chat.Answer, t.RequestedBy)
+		}
 		e.settle(ctx, t.ID)
 	}
 }
 
 // codingTool lets a bot whose role needs a coding agent propose a job on the
 // requester's own computer. It proposes and never starts one.
-func (e *Engine) codingTool(c *db.Channel, bot *db.Bot, user uuid.UUID, role *roles.Role, computers []db.Runner) *tool {
+func (e *Engine) codingTool(r *run, computers []db.Runner) *tool {
+	c, bot, user, thread := r.channel, r.bot, r.task.RequestedBy, r.reply.ThreadID
 	needs := false
-	for _, n := range role.Needs {
+	for _, n := range r.role.Needs {
 		needs = needs || n == "coding_agent"
 	}
 	if !needs {
@@ -473,7 +489,7 @@ func (e *Engine) codingTool(c *db.Channel, bot *db.Bot, user uuid.UUID, role *ro
 				}
 				_, err := e.Jobs.Start(ctx, jobs.Ask{
 					Channel: c, Bot: bot.ID, User: user, Runner: r.ID,
-					Repo: in.Repo, Agent: in.Agent, Task: in.Task, Proposed: true,
+					Repo: in.Repo, Agent: in.Agent, Task: in.Task, Proposed: true, Thread: thread,
 				})
 				var m *jobs.Mistake
 				if errors.As(err, &m) {

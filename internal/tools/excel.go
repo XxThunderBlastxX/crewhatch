@@ -357,3 +357,29 @@ func changeBook(data []byte, action string, in excelInput) (out []byte, said str
 	}
 	return b.Bytes(), said + "\n" + strings.Join(parts, "\n"), nil
 }
+
+// BookText is a whole Excel file as text, for one that someone put in a chat.
+func BookText(data []byte) (string, error) {
+	f, err := openBook(data)
+	if err != nil {
+		return "", mistake("That Excel file can't be read. It may have a password.")
+	}
+	defer f.Close()
+	var b strings.Builder
+	for _, name := range f.GetSheetList() {
+		fmt.Fprintf(&b, "# Sheet %q\n", name)
+		rows, err := f.Rows(name)
+		if err != nil {
+			continue
+		}
+		for rows.Next() && b.Len() < 2*MaxWorkbook {
+			cells, err := rows.Columns()
+			if err != nil {
+				break
+			}
+			b.WriteString(strings.Join(cells, "\t") + "\n")
+		}
+		rows.Close()
+	}
+	return b.String(), nil
+}

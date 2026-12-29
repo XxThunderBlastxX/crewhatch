@@ -45,7 +45,16 @@ export type Job = {
 export type Message = {
   id: string; channel_id: string; seq: number; rev: number; user_id: string | null; bot_id: string | null;
   body: string; status: "working" | "done" | "error"; client_id: string | null; created_at: string; job?: Job; action?: Action;
-  task?: Task; request?: BotRequest; notes?: Note[];
+  task?: Task; request?: BotRequest; notes?: Note[]; files?: FileInfo[];
+  thread_id: string | null; thread?: { replies: number; last_at: string; user_ids: string[]; bot_ids: string[] };
+};
+export type FileInfo = { id: string; channel_id: string; user_id: string; message_id: string | null; name: string; kind: string; size: number; deleted: boolean };
+export type Notice = {
+  id: string; kind: "mention" | "reply" | "message" | "answer" | "approval" | "job"; channel_id: string; thread_id: string | null; message_id: string;
+  from_user: string | null; from_bot: string | null; body: string; read: boolean; created_at: string;
+};
+export type Found = {
+  id: string; channel_id: string; thread_id: string | null; user_id: string | null; bot_id: string | null; text: string; at: string; cursor: number;
 };
 export type Task = { id: string; requested_by: string; status: "running" | "done" | "stopped"; stopped_by: string | null };
 export type BotRequest = {

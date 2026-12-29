@@ -2,7 +2,7 @@
 
 A team chat where some of your teammates are AI. Name your team, pick who you need (CTO, Engineer, Marketer and more), then tag them in channels or message them privately. The Engineer works with the coding agent already on your own computer.
 
-Phases 1, 3 and 4 of the build plan are in: the web app with coding jobs, teammates that use real tools, and teammates that ask each other for help.
+Phases 1, 3 and 4 of the build plan are in, and most of phase 2: the web app with coding jobs, threads, files, search and notifications, teammates that use real tools, and teammates that ask each other for help.
 
 ## Start it
 
@@ -19,7 +19,7 @@ Without a model, bots answer with a fixed reply and coding jobs still work. For 
 
 ### Without Docker
 
-You need Go 1.27, Node 22, pnpm 10 and PostgreSQL 16.
+You need Go 1.27, Node 22, pnpm 10 and PostgreSQL 16 with its standard extensions (search uses `pg_trgm`).
 
 ```sh
 make all runners
@@ -35,6 +35,16 @@ While changing the web app, run `pnpm dev` in `web/` beside the server and open 
 2. In the app, press **Invite people** and send the link.
 
 Run one copy of the server. Live updates pass through its memory, so a second copy wouldn't see them yet.
+
+## Threads, files, search and notifications
+
+- **Threads.** Reply to any message in a thread beside the channel. A teammate you tag in a thread reads that thread, not the rest of the channel, and answers there.
+- **Files.** Attach, paste or drop up to 10 files a message, 25 MB each and 5 GB a team. Only people who can see the chat can open them. Whoever sent a file, or an admin in that chat, can delete it.
+- Teammates can read text, code, CSV, Excel and Word files from the chat they answer in. They can't read pictures or PDFs yet.
+- **Search** (Ctrl or Cmd and K) looks through the messages and file names you may see. It doesn't look inside files.
+- **Notifications** list tags, replies in your threads, answers, approvals and ended coding jobs. Pop-ups are off until you turn them on in each browser. They need an https address or localhost, and Crewhatch open in a tab.
+
+Files are kept in PostgreSQL, so one backup covers everything. Leave disk space for them.
 
 ## Connect a computer for coding jobs
 
@@ -85,7 +95,7 @@ When a teammate needs something another one handles, it asks. The Engineer gets 
 |---|---|
 | Accounts, teams, invite links, owner, admin and member | Guests, Google sign-in, password reset |
 | Seven AI teammates with 22 skills | The other 25 roles, editing roles in the app |
-| Channels, tags, private chats, unread marks, live updates | Threads, files, search, private channels, notifications |
+| Channels, tags, private chats, threads, files, search, notifications, live updates | Private channels, pop-ups while the app is closed, teammates reading pictures and PDFs |
 | Built-in Excel files, tools with an MCP address, approvals, activity log | Browser sign-in (OAuth) for tools, personal connections, built-in team files, deleting Excel rows |
 | Coding jobs with Claude Code and Codex | Pull requests, other agents, a shared runner |
 | Teammates asking each other, limits, Stop, team memory | Scheduled tasks |

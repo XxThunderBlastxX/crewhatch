@@ -1,6 +1,6 @@
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { Refused, call, type JobEvent, type Message, type Workspace } from "./api";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Refused, call, type FileInfo, type JobEvent, type Message, type Notice, type Workspace } from "./api";
 
 export type Page = { messages: Message[]; more: boolean; last_rev: number };
 
@@ -18,7 +18,8 @@ function store<T>(initial: T) {
 const partials = store<Record<string, string>>({});
 export const usePartial = (id: string) => useSyncExternalStore(partials.listen, () => partials.get()[id]);
 
-export type Pending = { client_id: string; channel_id: string; body: string; failed?: string };
+type Outgoing = { channel_id: string; thread_id: string | null; body: string; files: FileInfo[] };
+export type Pending = Outgoing & { client_id: string; failed?: string };
 const pending = store<Pending[]>([]);
 export const usePending = () => useSyncExternalStore(pending.listen, pending.get);
 
@@ -36,10 +37,27 @@ export function merge(page: Page, incoming: Message[]): Page {
   return { ...page, last_rev: rev, messages: [...byId.values()].sort((a, b) => a.seq - b.seq) };
 }
 
+// What just arrived. A message can land after the server read a page and before
+// the page gets here, and nothing would send it again.
+const recent: Message[] = [];
+export async function loadPage(path: string, belongs: (m: Message) => boolean) {
+  return merge(await call<Page>("GET", path), recent.filter(belongs));
+}
+
 function receive(qc: QueryClient, workspace: string, list: Message[]) {
+  recent.push(...list);
+  recent.splice(0, recent.length - 500);
   for (const channel of new Set(list.map((m) => m.channel_id))) {
-    const mine = list.filter((m) => m.channel_id === channel);
-    qc.setQueryData<Page>(["messages", channel], (p) => p && merge(p, mine));
+    const here = list.filter((m) => m.channel_id === channel);
+    const mine = here.filter((m) => !m.thread_id);
+    const rev = Math.max(...here.map((m) => m.rev));
+    qc.setQueryData<Page>(["messages", channel], (p) => p && { ...merge(p, mine), last_rev: Math.max(p.last_rev, rev) });
+    // A thread holds its replies and the message it started from.
+    for (const [key] of qc.getQueriesData<Page>({ queryKey: ["thread", channel] })) {
+      const part = here.filter((m) => m.thread_id === key[2] || m.id === key[2]);
+      if (part.length) qc.setQueryData<Page>(key, (p) => p && merge(p, part));
+    }
+    if (!mine.length) continue;
     const top = Math.max(...mine.map((m) => m.seq));
     qc.setQueryData<Workspace>(["workspace", workspace], (w) => w && {
       ...w, channels: w.channels.map((c) => (c.id === channel && top > c.top_seq ? { ...c, top_seq: top } : c)),
@@ -77,11 +95,14 @@ async function catchUp(qc: QueryClient, workspace: string) {
   );
   qc.invalidateQueries({ queryKey: ["workspace", workspace] });
   qc.invalidateQueries({ queryKey: ["job"] });
+  qc.invalidateQueries({ queryKey: ["notices"] });
 }
 
 /** Keeps the workspace live. Returns false while the connection is down. */
-export function useLive(workspace: string) {
+export function useLive(workspace: string, onNotice: (n: Notice) => void) {
   const qc = useQueryClient();
+  const notice = useRef(onNotice);
+  notice.current = onNotice;
   const [up, setUp] = useState(true);
   useEffect(() => {
     let ws: WebSocket;
@@ -107,7 +128,10 @@ export function useLive(workspace: string) {
         const { type, data } = JSON.parse(e.data);
         if (type === "message") early ? early.push(data) : receive(qc, workspace, [data]);
         else if (type === "partial") partials.set({ ...partials.get(), [data.id]: data.body });
-        else if (type === "job.event") addEvents(qc, [data]);
+        else if (type === "notify") {
+          qc.invalidateQueries({ queryKey: ["notices"] });
+          notice.current(data);
+        } else if (type === "job.event") addEvents(qc, [data]);
         else if (type === "presence")
           qc.setQueryData<Workspace>(["workspace", workspace], (w) => w && {
             ...w, members: w.members.map((m) => (m.id === data.user_id ? { ...m, online: data.online } : m)),
@@ -144,11 +168,11 @@ const newId = () =>
   "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) =>
     (+c ^ (crypto.getRandomValues(new Uint8Array(1))[0]! & (15 >> (+c / 4)))).toString(16));
 
-export async function send(qc: QueryClient, workspace: string, channel: string, body: string, again?: string) {
+export async function send(qc: QueryClient, workspace: string, out: Outgoing, again?: string) {
   const client_id = again ?? newId();
-  pending.set([...pending.get().filter((p) => p.client_id !== client_id), { client_id, channel_id: channel, body }]);
+  pending.set([...pending.get().filter((p) => p.client_id !== client_id), { client_id, ...out }]);
   try {
-    receive(qc, workspace, [await call<Message>("POST", `/channels/${channel}/messages`, { body, client_id })]);
+    receive(qc, workspace, [await call<Message>("POST", `/channels/${out.channel_id}/messages`, { body: out.body, client_id, thread_id: out.thread_id, files: out.files.map((f) => f.id) })]);
   } catch (e) {
     pending.set(pending.get().map((p) => (p.client_id === client_id ? { ...p, failed: (e as Error).message } : p)));
   }

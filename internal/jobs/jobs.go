@@ -70,6 +70,7 @@ type Ask struct {
 	// Proposed jobs wait for the requester to press Start. Every job a bot
 	// suggests is one, because other people's words can end up in it.
 	Proposed bool
+	Thread   *uuid.UUID // where it was asked for
 }
 
 // Offers returns what a runner said it has.
@@ -105,7 +106,7 @@ func (s *Service) Start(ctx context.Context, a Ask) (*chat.Message, error) {
 		status = "proposed"
 	}
 	m, err := s.Chat.Post(ctx, chat.Draft{
-		Channel: a.Channel.ID, Bot: &a.Bot, Status: "working",
+		Channel: a.Channel.ID, Bot: &a.Bot, Status: "working", Thread: a.Thread,
 		With: func(_ pgx.Tx, q *db.Queries, m db.Message) error {
 			_, err := q.CreateJob(ctx, db.CreateJobParams{
 				WorkspaceID: a.Channel.WorkspaceID, ChannelID: a.Channel.ID, MessageID: m.ID, RequestedBy: a.User,
@@ -406,7 +407,10 @@ func (s *Service) finish(ctx context.Context, id uuid.UUID, m protocol.Message) 
 	if m.Status == "failed" {
 		status = "error"
 	}
-	_, err = s.Chat.Update(ctx, j.ChannelID, j.MessageID, "", status)
+	card, err := s.Chat.Update(ctx, j.ChannelID, j.MessageID, "", status)
+	if err == nil && m.Status != "stopped" {
+		s.Chat.Notify(ctx, &card.Message, chat.Ended, j.RequestedBy)
+	}
 	return err
 }
 

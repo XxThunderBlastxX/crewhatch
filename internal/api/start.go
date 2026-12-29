@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"time"
@@ -57,8 +58,8 @@ func New(ctx context.Context, cfg *config.Config, roleFiles, web fs.FS, m model.
 		t := time.NewTicker(time.Hour)
 		defer t.Stop()
 		for {
-			if err := c.Q.DeleteExpired(tidy); err != nil && tidy.Err() == nil {
-				slog.Warn("couldn't clear old sessions", "error", err)
+			if err := errors.Join(c.Q.DeleteExpired(tidy), c.Q.DeleteUnsentFiles(tidy)); err != nil && tidy.Err() == nil {
+				slog.Warn("couldn't clear old sessions and files", "error", err)
 			}
 			select {
 			case <-tidy.Done():

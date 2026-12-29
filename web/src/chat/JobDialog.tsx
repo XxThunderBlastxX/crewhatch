@@ -41,7 +41,7 @@ export function JobDialog({ channel, shared, onClose, onConnect }: { channel: st
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); start.mutate(); }}>
         <div>
           <label htmlFor={id} className="mb-1 block font-medium">What should be done?</label>
-          <textarea id={id} className="field min-h-32" value={task} onChange={(e) => setTask(e.target.value)} required maxLength={10000} autoFocus placeholder="Say the goal, any limits, and how to check that it works" />
+          <textarea id={id} className="field min-h-32" value={task} onChange={(e) => setTask(e.target.value)} required maxLength={10000} data-focus placeholder="Say the goal, any limits, and how to check that it works" />
         </div>
         <div className="flex flex-wrap gap-3">
           {usable.length > 1 && <Select label="Computer" value={runnerId} onChange={setRunner} options={usable} />}

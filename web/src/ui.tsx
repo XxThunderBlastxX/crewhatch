@@ -66,7 +66,10 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const d = ref.current!;
-    if (!d.open) d.showModal();
+    if (d.open) return;
+    d.showModal();
+    // autoFocus runs before the dialog is open, so the first field asks this way.
+    d.querySelector<HTMLElement>("[data-focus]")?.focus();
   }, []);
   return (
     <dialog

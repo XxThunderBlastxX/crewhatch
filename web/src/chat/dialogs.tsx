@@ -32,7 +32,7 @@ export function NewChannel({ onClose, onMade }: { onClose: () => void; onMade: (
   return (
     <Dialog title="New channel" onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); make.mutate(new FormData(e.currentTarget)); }}>
-        <Field label="Name" name="name" required maxLength={40} placeholder="growth" autoFocus hint="Everyone on the team can read and join in" />
+        <Field label="Name" name="name" required maxLength={40} placeholder="growth" data-focus hint="Everyone on the team can read and join in" />
         <Field label="What it's for" name="topic" maxLength={200} />
         <Problem>{make.error?.message}</Problem>
         <Button type="submit" look="main" disabled={make.isPending}>Create channel</Button>

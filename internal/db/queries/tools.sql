@@ -80,7 +80,7 @@ RETURNING *;
 
 -- name: ListActivity :many
 SELECT t.*, b.name AS bot_name, u.name AS requester_name, coalesce(d.name, '')::text AS decider_name,
-    (c.kind = 'dm' AND NOT EXISTS (SELECT 1 FROM channel_users cu WHERE cu.channel_id = c.id AND cu.user_id = @viewer))::boolean AS private
+    (NOT EXISTS (SELECT 1 FROM channel_viewers v WHERE v.channel_id = c.id AND v.user_id = @viewer))::boolean AS private
 FROM tool_calls t JOIN bots b ON b.id = t.bot_id JOIN users u ON u.id = t.requested_by
 JOIN channels c ON c.id = t.channel_id LEFT JOIN users d ON d.id = t.decided_by
 WHERE t.workspace_id = @workspace_id AND t.created_at < @before

@@ -21,7 +21,7 @@ const most = { files: 10, bytes: 25 << 20 };
 type Pick = { id: string; label: string; color?: string; title?: string };
 
 export function Composer({ channel, placeholder, draftKey, onSend, onJob }: { channel: string; placeholder: string; draftKey: string; onSend: (body: string, files: FileInfo[]) => void; onJob?: () => void }) {
-  const { w, me, role } = useTeam();
+  const { w, me, role, inside } = useTeam();
   const [menu, setMenu] = useState<{ items: Pick[]; at: number; pick: (p: Pick) => void } | null>(null);
   const [empty, setEmpty] = useState(true);
   const [files, setFiles] = useState<Upload[]>([]);
@@ -46,7 +46,7 @@ export function Composer({ channel, placeholder, draftKey, onSend, onJob }: { ch
   Object.assign(now.current, { onSend, add, busy, ready });
   now.current.people = [
     ...w.bots.map((b) => ({ id: b.id, label: b.handle, color: role(b)?.color, title: role(b)?.title })),
-    ...w.members.filter((m) => m.id !== me.id).map((m) => ({ id: m.id, label: m.name })),
+    ...inside(w.channels.find((c) => c.id === channel)!).filter((m) => m.id !== me.id).map((m) => ({ id: m.id, label: m.name })),
   ];
 
   const editor = useEditor({

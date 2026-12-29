@@ -61,6 +61,7 @@ type Channel struct {
 	LastRev     int64      `json:"last_rev"`
 	CreatedBy   *uuid.UUID `json:"created_by"`
 	CreatedAt   time.Time  `json:"created_at"`
+	Private     bool       `json:"private"`
 }
 
 type ChannelBot struct {
@@ -77,6 +78,13 @@ type ChannelRead struct {
 type ChannelUser struct {
 	ChannelID uuid.UUID `json:"channel_id"`
 	UserID    uuid.UUID `json:"user_id"`
+}
+
+type ChannelViewer struct {
+	ChannelID   uuid.UUID `json:"channel_id"`
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	Role        string    `json:"role"`
 }
 
 type Connection struct {
@@ -113,15 +121,16 @@ type FileDatum struct {
 }
 
 type Invite struct {
-	ID          uuid.UUID `json:"id"`
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	TokenHash   []byte    `json:"token_hash"`
-	Role        string    `json:"role"`
-	CreatedBy   uuid.UUID `json:"created_by"`
-	MaxUses     int32     `json:"max_uses"`
-	Uses        int32     `json:"uses"`
-	ExpiresAt   time.Time `json:"expires_at"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          uuid.UUID   `json:"id"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	TokenHash   []byte      `json:"token_hash"`
+	Role        string      `json:"role"`
+	CreatedBy   uuid.UUID   `json:"created_by"`
+	MaxUses     int32       `json:"max_uses"`
+	Uses        int32       `json:"uses"`
+	ExpiresAt   time.Time   `json:"expires_at"`
+	CreatedAt   time.Time   `json:"created_at"`
+	ChannelIds  []uuid.UUID `json:"channel_ids"`
 }
 
 type Job struct {

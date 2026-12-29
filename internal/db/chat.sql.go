@@ -40,6 +40,27 @@ func (q *Queries) AddChannelUser(ctx context.Context, arg AddChannelUserParams) 
 	return err
 }
 
+const addInvitedGuest = `-- name: AddInvitedGuest :execrows
+INSERT INTO channel_users (channel_id, user_id)
+SELECT v.channel_id, $1 FROM channel_viewers v JOIN invites i ON i.created_by = v.user_id AND i.workspace_id = v.workspace_id
+WHERE i.id = $2 AND v.channel_id = ANY(i.channel_ids)
+ON CONFLICT (channel_id, user_id) DO UPDATE SET user_id = excluded.user_id
+`
+
+type AddInvitedGuestParams struct {
+	GuestID  uuid.UUID `json:"guest_id"`
+	InviteID uuid.UUID `json:"invite_id"`
+}
+
+// Only where the person who invited them can still go.
+func (q *Queries) AddInvitedGuest(ctx context.Context, arg AddInvitedGuestParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addInvitedGuest, arg.GuestID, arg.InviteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const attachFile = `-- name: AttachFile :execrows
 UPDATE files SET message_id = $2, n = $3 WHERE id = $1 AND user_id = $4 AND channel_id = $5 AND message_id IS NULL AND NOT deleted
 `
@@ -78,8 +99,21 @@ func (q *Queries) BumpChannel(ctx context.Context, id uuid.UUID) (int64, error) 
 	return last_rev, err
 }
 
+const countHosts = `-- name: CountHosts :one
+SELECT count(*) FROM channel_viewers WHERE channel_id = $1 AND role <> 'guest'
+`
+
+// The people in a channel who aren't guests.
+func (q *Queries) CountHosts(ctx context.Context, channelID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countHosts, channelID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countUnreadNotices = `-- name: CountUnreadNotices :one
-SELECT count(*) FROM notices WHERE workspace_id = $1 AND user_id = $2 AND NOT read
+SELECT count(*) FROM notices n JOIN channel_viewers v ON v.channel_id = n.channel_id AND v.user_id = n.user_id
+WHERE n.workspace_id = $1 AND n.user_id = $2 AND NOT n.read
 `
 
 type CountUnreadNoticesParams struct {
@@ -95,7 +129,7 @@ func (q *Queries) CountUnreadNotices(ctx context.Context, arg CountUnreadNotices
 }
 
 const createChannel = `-- name: CreateChannel :one
-INSERT INTO channels (workspace_id, kind, name, topic, created_by) VALUES ($1, 'channel', $2, $3, $4) RETURNING id, workspace_id, kind, name, topic, dm_key, last_rev, created_by, created_at
+INSERT INTO channels (workspace_id, kind, name, topic, created_by, private) VALUES ($1, 'channel', $2, $3, $4, $5) RETURNING id, workspace_id, kind, name, topic, dm_key, last_rev, created_by, created_at, private
 `
 
 type CreateChannelParams struct {
@@ -103,6 +137,7 @@ type CreateChannelParams struct {
 	Name        string     `json:"name"`
 	Topic       string     `json:"topic"`
 	CreatedBy   *uuid.UUID `json:"created_by"`
+	Private     bool       `json:"private"`
 }
 
 func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) (Channel, error) {
@@ -111,6 +146,7 @@ func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) (C
 		arg.Name,
 		arg.Topic,
 		arg.CreatedBy,
+		arg.Private,
 	)
 	var i Channel
 	err := row.Scan(
@@ -123,6 +159,7 @@ func (q *Queries) CreateChannel(ctx context.Context, arg CreateChannelParams) (C
 		&i.LastRev,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.Private,
 	)
 	return i, err
 }
@@ -236,7 +273,7 @@ func (q *Queries) DeleteUnsentFiles(ctx context.Context) error {
 
 const ensureDM = `-- name: EnsureDM :one
 INSERT INTO channels (workspace_id, kind, name, dm_key, created_by) VALUES ($1, 'dm', '', $3::text, $2)
-ON CONFLICT (workspace_id, dm_key) WHERE kind = 'dm' DO UPDATE SET dm_key = excluded.dm_key RETURNING id, workspace_id, kind, name, topic, dm_key, last_rev, created_by, created_at
+ON CONFLICT (workspace_id, dm_key) WHERE kind = 'dm' DO UPDATE SET dm_key = excluded.dm_key RETURNING id, workspace_id, kind, name, topic, dm_key, last_rev, created_by, created_at, private
 `
 
 type EnsureDMParams struct {
@@ -258,12 +295,13 @@ func (q *Queries) EnsureDM(ctx context.Context, arg EnsureDMParams) (Channel, er
 		&i.LastRev,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.Private,
 	)
 	return i, err
 }
 
 const getChannel = `-- name: GetChannel :one
-SELECT id, workspace_id, kind, name, topic, dm_key, last_rev, created_by, created_at FROM channels WHERE id = $1
+SELECT id, workspace_id, kind, name, topic, dm_key, last_rev, created_by, created_at, private FROM channels WHERE id = $1
 `
 
 func (q *Queries) GetChannel(ctx context.Context, id uuid.UUID) (Channel, error) {
@@ -279,6 +317,7 @@ func (q *Queries) GetChannel(ctx context.Context, id uuid.UUID) (Channel, error)
 		&i.LastRev,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.Private,
 	)
 	return i, err
 }
@@ -370,20 +409,17 @@ func (q *Queries) GetMessageByClientID(ctx context.Context, arg GetMessageByClie
 }
 
 const getVisibleChannel = `-- name: GetVisibleChannel :one
-SELECT c.id, c.workspace_id, c.kind, c.name, c.topic, c.dm_key, c.last_rev, c.created_by, c.created_at FROM channels c
-JOIN members m ON m.workspace_id = c.workspace_id AND m.user_id = $1
-WHERE c.id = $2 AND (c.kind = 'channel' OR EXISTS (
-    SELECT 1 FROM channel_users cu WHERE cu.channel_id = c.id AND cu.user_id = $1))
+SELECT c.id, c.workspace_id, c.kind, c.name, c.topic, c.dm_key, c.last_rev, c.created_by, c.created_at, c.private FROM channels c JOIN channel_viewers v ON v.channel_id = c.id
+WHERE c.id = $1 AND v.user_id = $2
 `
 
 type GetVisibleChannelParams struct {
-	UserID    uuid.UUID `json:"user_id"`
 	ChannelID uuid.UUID `json:"channel_id"`
+	UserID    uuid.UUID `json:"user_id"`
 }
 
-// The one place that decides whether a person may see a channel.
 func (q *Queries) GetVisibleChannel(ctx context.Context, arg GetVisibleChannelParams) (Channel, error) {
-	row := q.db.QueryRow(ctx, getVisibleChannel, arg.UserID, arg.ChannelID)
+	row := q.db.QueryRow(ctx, getVisibleChannel, arg.ChannelID, arg.UserID)
 	var i Channel
 	err := row.Scan(
 		&i.ID,
@@ -395,8 +431,20 @@ func (q *Queries) GetVisibleChannel(ctx context.Context, arg GetVisibleChannelPa
 		&i.LastRev,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.Private,
 	)
 	return i, err
+}
+
+const hasGuests = `-- name: HasGuests :one
+SELECT EXISTS (SELECT 1 FROM channel_viewers WHERE channel_id = $1 AND role = 'guest')
+`
+
+func (q *Queries) HasGuests(ctx context.Context, channelID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasGuests, channelID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const insertMessage = `-- name: InsertMessage :one
@@ -476,12 +524,12 @@ func (q *Queries) ListChannelBots(ctx context.Context, channelID uuid.UUID) ([]B
 	return items, nil
 }
 
-const listChannelUsers = `-- name: ListChannelUsers :many
-SELECT user_id FROM channel_users WHERE channel_id = $1
+const listChannelViewers = `-- name: ListChannelViewers :many
+SELECT user_id FROM channel_viewers WHERE channel_id = $1
 `
 
-func (q *Queries) ListChannelUsers(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listChannelUsers, channelID)
+func (q *Queries) ListChannelViewers(ctx context.Context, channelID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listChannelViewers, channelID)
 	if err != nil {
 		return nil, err
 	}
@@ -624,6 +672,7 @@ func (q *Queries) ListMessagesSince(ctx context.Context, arg ListMessagesSincePa
 const listNotices = `-- name: ListNotices :many
 SELECT n.id, n.workspace_id, n.user_id, n.channel_id, n.message_id, n.kind, n.read, n.created_at, msg.thread_id, msg.user_id AS from_user, msg.bot_id AS from_bot, msg.body FROM notices n
 JOIN messages msg ON msg.id = n.message_id
+JOIN channel_viewers v ON v.channel_id = n.channel_id AND v.user_id = n.user_id -- they may have left since
 WHERE n.workspace_id = $1 AND n.user_id = $2 ORDER BY n.created_at DESC LIMIT 60
 `
 
@@ -788,14 +837,13 @@ func (q *Queries) ListThreadsForMessages(ctx context.Context, messageIds []uuid.
 }
 
 const listVisibleChannels = `-- name: ListVisibleChannels :many
-SELECT c.id, c.workspace_id, c.kind, c.name, c.topic, c.dm_key, c.last_rev, c.created_by, c.created_at,
+SELECT c.id, c.workspace_id, c.kind, c.name, c.topic, c.dm_key, c.last_rev, c.created_by, c.created_at, c.private,
     coalesce((SELECT r.last_seq FROM channel_reads r WHERE r.channel_id = c.id AND r.user_id = $1), 0)::bigint AS read_seq,
     coalesce((SELECT max(msg.seq) FROM messages msg WHERE msg.channel_id = c.id AND msg.thread_id IS NULL), 0)::bigint AS top_seq,
     coalesce((SELECT array_agg(cu.user_id) FROM channel_users cu WHERE cu.channel_id = c.id), '{}')::uuid[] AS user_ids,
     coalesce((SELECT array_agg(cb.bot_id) FROM channel_bots cb WHERE cb.channel_id = c.id), '{}')::uuid[] AS bot_ids
-FROM channels c
-WHERE c.workspace_id = $2 AND (c.kind = 'channel' OR EXISTS (
-    SELECT 1 FROM channel_users cu WHERE cu.channel_id = c.id AND cu.user_id = $1))
+FROM channels c JOIN channel_viewers v ON v.channel_id = c.id
+WHERE c.workspace_id = $2 AND v.user_id = $1
 ORDER BY c.kind, c.created_at
 `
 
@@ -814,6 +862,7 @@ type ListVisibleChannelsRow struct {
 	LastRev     int64       `json:"last_rev"`
 	CreatedBy   *uuid.UUID  `json:"created_by"`
 	CreatedAt   time.Time   `json:"created_at"`
+	Private     bool        `json:"private"`
 	ReadSeq     int64       `json:"read_seq"`
 	TopSeq      int64       `json:"top_seq"`
 	UserIds     []uuid.UUID `json:"user_ids"`
@@ -839,6 +888,7 @@ func (q *Queries) ListVisibleChannels(ctx context.Context, arg ListVisibleChanne
 			&i.LastRev,
 			&i.CreatedBy,
 			&i.CreatedAt,
+			&i.Private,
 			&i.ReadSeq,
 			&i.TopSeq,
 			&i.UserIds,
@@ -852,6 +902,28 @@ func (q *Queries) ListVisibleChannels(ctx context.Context, arg ListVisibleChanne
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockChannel = `-- name: LockChannel :one
+SELECT id, workspace_id, kind, name, topic, dm_key, last_rev, created_by, created_at, private FROM channels WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockChannel(ctx context.Context, id uuid.UUID) (Channel, error) {
+	row := q.db.QueryRow(ctx, lockChannel, id)
+	var i Channel
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.Kind,
+		&i.Name,
+		&i.Topic,
+		&i.DmKey,
+		&i.LastRev,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.Private,
+	)
+	return i, err
 }
 
 const markFileDeleted = `-- name: MarkFileDeleted :exec
@@ -920,20 +992,35 @@ func (q *Queries) ReadNotices(ctx context.Context, arg ReadNoticesParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const removeChannelUser = `-- name: RemoveChannelUser :execrows
+DELETE FROM channel_users WHERE channel_id = $1 AND user_id = $2
+`
+
+type RemoveChannelUserParams struct {
+	ChannelID uuid.UUID `json:"channel_id"`
+	UserID    uuid.UUID `json:"user_id"`
+}
+
+func (q *Queries) RemoveChannelUser(ctx context.Context, arg RemoveChannelUserParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeChannelUser, arg.ChannelID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const searchFiles = `-- name: SearchFiles :many
-SELECT f.id, f.workspace_id, f.channel_id, f.user_id, f.message_id, f.n, f.name, f.kind, f.size, f.deleted, f.created_at, msg.thread_id, msg.created_at AS sent_at FROM files f JOIN channels c ON c.id = f.channel_id
+SELECT f.id, f.workspace_id, f.channel_id, f.user_id, f.message_id, f.n, f.name, f.kind, f.size, f.deleted, f.created_at, msg.thread_id, msg.created_at AS sent_at FROM files f JOIN channel_viewers v ON v.channel_id = f.channel_id
 JOIN messages msg ON msg.id = f.message_id
-JOIN members m ON m.workspace_id = c.workspace_id AND m.user_id = $1
-WHERE c.workspace_id = $2 AND (c.kind = 'channel' OR EXISTS (
-        SELECT 1 FROM channel_users cu WHERE cu.channel_id = c.id AND cu.user_id = $1))
-    AND ($3::uuid IS NULL OR c.id = $3)
+WHERE v.workspace_id = $1 AND v.user_id = $2
+    AND ($3::uuid IS NULL OR f.channel_id = $3)
     AND NOT f.deleted AND f.name ILIKE ALL($4::text[])
 ORDER BY f.created_at DESC LIMIT 20
 `
 
 type SearchFilesParams struct {
-	UserID      uuid.UUID  `json:"user_id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	UserID      uuid.UUID  `json:"user_id"`
 	OnlyChannel *uuid.UUID `json:"only_channel"`
 	Words       []string   `json:"words"`
 }
@@ -956,8 +1043,8 @@ type SearchFilesRow struct {
 
 func (q *Queries) SearchFiles(ctx context.Context, arg SearchFilesParams) ([]SearchFilesRow, error) {
 	rows, err := q.db.Query(ctx, searchFiles,
-		arg.UserID,
 		arg.WorkspaceID,
+		arg.UserID,
 		arg.OnlyChannel,
 		arg.Words,
 	)
@@ -994,19 +1081,17 @@ func (q *Queries) SearchFiles(ctx context.Context, arg SearchFilesParams) ([]Sea
 }
 
 const searchMessages = `-- name: SearchMessages :many
-SELECT msg.id, msg.channel_id, msg.seq, msg.rev, msg.user_id, msg.bot_id, msg.body, msg.status, msg.client_id, msg.created_at, msg.thread_id FROM messages msg JOIN channels c ON c.id = msg.channel_id
-JOIN members m ON m.workspace_id = c.workspace_id AND m.user_id = $1
-WHERE c.workspace_id = $2 AND (c.kind = 'channel' OR EXISTS (
-        SELECT 1 FROM channel_users cu WHERE cu.channel_id = c.id AND cu.user_id = $1))
-    AND ($3::uuid IS NULL OR c.id = $3)
+SELECT msg.id, msg.channel_id, msg.seq, msg.rev, msg.user_id, msg.bot_id, msg.body, msg.status, msg.client_id, msg.created_at, msg.thread_id FROM messages msg JOIN channel_viewers v ON v.channel_id = msg.channel_id
+WHERE v.workspace_id = $1 AND v.user_id = $2
+    AND ($3::uuid IS NULL OR msg.channel_id = $3)
     AND msg.status <> 'working' AND msg.body ILIKE $4::text AND msg.body ILIKE ALL($5::text[])
     AND msg.created_at < $6
 ORDER BY msg.created_at DESC LIMIT $7
 `
 
 type SearchMessagesParams struct {
-	UserID      uuid.UUID  `json:"user_id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	UserID      uuid.UUID  `json:"user_id"`
 	OnlyChannel *uuid.UUID `json:"only_channel"`
 	Longest     string     `json:"longest"`
 	Words       []string   `json:"words"`
@@ -1017,8 +1102,8 @@ type SearchMessagesParams struct {
 // longest is one of the words, on its own so the index can be used.
 func (q *Queries) SearchMessages(ctx context.Context, arg SearchMessagesParams) ([]Message, error) {
 	rows, err := q.db.Query(ctx, searchMessages,
-		arg.UserID,
 		arg.WorkspaceID,
+		arg.UserID,
 		arg.OnlyChannel,
 		arg.Longest,
 		arg.Words,

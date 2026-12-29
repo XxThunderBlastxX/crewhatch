@@ -4,6 +4,7 @@ import { useState } from "react";
 import { call, type Bot, type Channel } from "../api";
 import { RoleCard } from "../pages/NewTeam";
 import { Button, Dialog, Egg, Field, Problem } from "../ui";
+import { Checks } from "./People";
 import { ToolRow } from "./ToolSetup";
 import { useTeam } from "./context";
 
@@ -23,17 +24,29 @@ export function CopyBox({ text, label }: { text: string; label: string }) {
 }
 
 export function NewChannel({ onClose, onMade }: { onClose: () => void; onMade: (id: string) => void }) {
-  const { w } = useTeam();
+  const { w, me, admin } = useTeam();
   const qc = useQueryClient();
+  const [closed, setClosed] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
   const make = useMutation({
-    mutationFn: (f: FormData) => call<Channel>("POST", `/workspaces/${w.id}/channels`, { name: f.get("name"), topic: f.get("topic") }),
+    mutationFn: (f: FormData) => call<Channel>("POST", `/workspaces/${w.id}/channels`, { name: f.get("name"), topic: f.get("topic"), private: closed, user_ids: closed ? picked : [] }),
     onSuccess: async (c) => { await qc.invalidateQueries({ queryKey: ["workspace", w.id] }); onMade(c.id); onClose(); },
   });
   return (
     <Dialog title="New channel" onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); make.mutate(new FormData(e.currentTarget)); }}>
-        <Field label="Name" name="name" required maxLength={40} placeholder="growth" data-focus hint="Everyone on the team can read and join in" />
+        <Field label="Name" name="name" required maxLength={40} placeholder="growth" data-focus />
         <Field label="What it's for" name="topic" maxLength={200} />
+        <fieldset className="space-y-2">
+          <legend className="mb-1 font-medium">Who can read it</legend>
+          {[[false, "Public", "Everyone on the team, and guests you add later"], [true, "Private", "Only you and the people you add. Admins can't see it either, unless you add them"]].map(([is, name, what]) => (
+            <label key={String(is)} className="flex gap-3 rounded-[10px] border p-3">
+              <input type="radio" name="who" checked={closed === is} onChange={() => setClosed(is as boolean)} className="mt-1 accent-(--leaf)" />
+              <span><b className="block">{name}</b><span className="text-soft">{what}</span></span>
+            </label>
+          ))}
+        </fieldset>
+        {closed && w.members.length > 1 && <div><p className="mb-1 font-medium">Add people</p><Checks list={w.members.filter((m) => m.id !== me.id && (m.role !== "guest" || admin))} picked={picked} onChange={setPicked} /></div>}
         <Problem>{make.error?.message}</Problem>
         <Button type="submit" look="main" disabled={make.isPending}>Create channel</Button>
       </form>
@@ -59,34 +72,6 @@ export function AddBot({ onClose }: { onClose: () => void }) {
           <Button look="main" disabled={!pick || add.isPending} onClick={() => add.mutate()}>Hatch teammate</Button>
         </div>
       )}
-    </Dialog>
-  );
-}
-
-export function Invite({ onClose }: { onClose: () => void }) {
-  const { w } = useTeam();
-  const [role, setRole] = useState("member");
-  const make = useMutation({ mutationFn: () => call<{ url: string; max_uses: number }>("POST", `/workspaces/${w.id}/invites`, { role }) });
-  return (
-    <Dialog title={`Invite people to ${w.name}`} onClose={onClose}>
-      <fieldset className="space-y-2" disabled={!!make.data}>
-        <legend className="mb-1 font-medium">They join as</legend>
-        {[["member", "Member", "Chats and gives work to AI teammates"], ["admin", "Admin", "Can also add people and AI teammates, and choose tools"]].map(([id, name, what]) => (
-          <label key={id} className="flex gap-3 rounded-[10px] border p-3">
-            <input type="radio" name="role" checked={role === id} onChange={() => setRole(id!)} className="mt-1 accent-(--leaf)" />
-            <span><b className="block">{name}</b><span className="text-soft">{what}</span></span>
-          </label>
-        ))}
-      </fieldset>
-      <div className="mt-4 space-y-3">
-        <Problem>{make.error?.message}</Problem>
-        {make.data ? (
-          <>
-            <CopyBox text={make.data.url} label="Copy the invite link" />
-            <p className="text-soft">Anyone with this link can join. It works for 7 days and up to {make.data.max_uses} people.</p>
-          </>
-        ) : <Button look="main" disabled={make.isPending} onClick={() => make.mutate()}>Make an invite link</Button>}
-      </div>
     </Dialog>
   );
 }

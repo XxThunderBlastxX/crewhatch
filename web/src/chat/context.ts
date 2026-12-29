@@ -13,7 +13,10 @@ export function useTeam() {
   const role = (b: Bot): Role | undefined => s.catalog.roles.find((r) => r.id === b.role_id);
   return {
     ...s, role,
-    admin: s.w.role !== "member",
+    admin: s.w.role === "owner" || s.w.role === "admin",
+    guest: s.w.role === "guest",
+    /** The people who can read a channel. */
+    inside: (c: Channel) => s.w.members.filter((m) => c.user_ids.includes(m.id) || (c.kind === "channel" && !c.private && m.role !== "guest")),
     bot: (id: string | null) => s.w.bots.find((b) => b.id === id),
     person: (id: string | null) => s.w.members.find((m) => m.id === id),
     /** The bot or person on the other side of a direct message. */

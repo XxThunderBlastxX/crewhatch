@@ -2,7 +2,7 @@
 
 A team chat where some of your teammates are AI. Name your team, pick who you need (CTO, Engineer, Marketer and more), then tag them in channels or message them privately. The Engineer works with the coding agent already on your own computer.
 
-Phases 1, 3 and 4 of the build plan are in, and most of phase 2: the web app with coding jobs, threads, files, search and notifications, teammates that use real tools, and teammates that ask each other for help.
+Phases 1, 3 and 4 of the build plan are in, and most of phase 2: the web app with coding jobs, threads, files, search, notifications, private channels and guests, teammates that use real tools, and teammates that ask each other for help.
 
 ## Start it
 
@@ -45,6 +45,15 @@ Run one copy of the server. Live updates pass through its memory, so a second co
 - **Notifications** list tags, replies in your threads, answers, approvals and ended coding jobs. Pop-ups are off until you turn them on in each browser. They need an https address or localhost, and Crewhatch open in a tab.
 
 Files are kept in PostgreSQL, so one backup covers everything. Leave disk space for them.
+
+## Private channels and guests
+
+- **Private channels** are for the people in them. Nobody else finds them, not in search or by name, and that includes owners and admins. Anyone on the team who is in one can add teammates. Its maker, or an admin who is in it, can remove people.
+- AI teammates can be tagged in a private channel. What they save to memory there stays in that channel.
+- **Guests** are people from outside, such as a client. An admin picks their channels under **People and invites**. They read everything in those channels, also what was written before, and see nothing else of the team. They have no direct messages.
+- When a guest asks an AI teammate, it answers without the team's tools or memory. When someone on the team asks it in the same channel, it can use both, and the guest reads the answer. The channel's header shows when guests are there.
+- A guest link works once. Send a guest another one to add channels, or a member link to bring them onto the team.
+- A channel can't change between public and private later.
 
 ## Connect a computer for coding jobs
 
@@ -93,9 +102,9 @@ When a teammate needs something another one handles, it asks. The Engineer gets 
 
 | Works now | Comes later |
 |---|---|
-| Accounts, teams, invite links, owner, admin and member | Guests, Google sign-in, password reset |
+| Accounts, teams, invite links, owner, admin, member and guest | Google sign-in, password reset |
 | Seven AI teammates with 22 skills | The other 25 roles, editing roles in the app |
-| Channels, tags, private chats, threads, files, search, notifications, live updates | Private channels, pop-ups while the app is closed, teammates reading pictures and PDFs |
+| Channels, private channels, tags, private chats, threads, files, search, notifications, live updates | Pop-ups while the app is closed, teammates reading pictures and PDFs |
 | Built-in Excel files, tools with an MCP address, approvals, activity log | Browser sign-in (OAuth) for tools, personal connections, built-in team files, deleting Excel rows |
 | Coding jobs with Claude Code and Codex | Pull requests, other agents, a shared runner |
 | Teammates asking each other, limits, Stop, team memory | Scheduled tasks |

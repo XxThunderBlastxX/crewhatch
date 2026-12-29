@@ -6,7 +6,7 @@ export type Role = {
 export type Category = { id: string; name: string; description: string; options: { id: string; name: string; built_in: boolean; later: boolean }[]; private: boolean };
 export type Catalog = { roles: Role[]; categories: Category[] };
 export type Me = { id: string; name: string; email: string; workspaces: { id: string; name: string; role: string }[] };
-export type Member = { id: string; name: string; role: "owner" | "admin" | "member"; online: boolean };
+export type Member = { id: string; name: string; role: "owner" | "admin" | "member" | "guest"; online: boolean };
 export type Tool = { category: string; required: boolean; option: string; status: "connected" | "broken" | "chosen" | "empty"; source: string; problem: string };
 export type Bot = { id: string; role_id: string; name: string; handle: string; tools: Tool[]; state: "ready" | "needs_setup" | "limited" };
 export type Rule = "allow" | "ask" | "off";
@@ -27,7 +27,8 @@ export type Activity = {
 };
 export type Channel = {
   id: string; kind: "channel" | "dm"; name: string; topic: string; read_seq: number; top_seq: number;
-  user_ids: string[]; bot_ids: string[];
+  /** Who is in a private channel or a direct message, and which guests are in a public channel. */
+  user_ids: string[]; bot_ids: string[]; private: boolean; created_by: string | null;
 };
 export type Runner = {
   id: string; name: string; online: boolean;

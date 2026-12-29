@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Hash, Lock, Menu } from "lucide-react";
+import { Hash, Lock, Menu, Users } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { call, said, type Channel } from "../api";
 import { loadPage, merge, send, usePending, type Page } from "../live";
@@ -7,6 +7,7 @@ import { Button, Egg, Face, Problem, Waiting } from "../ui";
 import { Composer } from "./Composer";
 import { JobDialog } from "./JobDialog";
 import { Log } from "./Log";
+import { ChannelPeople } from "./People";
 import { Row, Unsent } from "./Row";
 import { Thread } from "./Thread";
 import { useTeam } from "./context";
@@ -18,9 +19,9 @@ export function ChannelView({ channel, thread, target, onOpen, onMenu }: {
   /** The thread that is open beside it, and a message to jump to. */
   thread?: string; target?: string; onOpen: (thread?: string) => void;
 }) {
-  const { w, role, other } = useTeam();
+  const { w, role, other, guest, inside } = useTeam();
   const qc = useQueryClient();
-  const [dialog, setDialog] = useState<"job" | "computers" | "bot" | null>(null);
+  const [dialog, setDialog] = useState<"job" | "computers" | "bot" | "people" | null>(null);
   const page = useQuery({ queryKey: ["messages", channel.id], queryFn: () => loadPage(`/channels/${channel.id}/messages`, (m) => m.channel_id === channel.id && !m.thread_id), staleTime: Infinity });
   const waiting = usePending().filter((p) => p.channel_id === channel.id && !p.thread_id);
   const list = page.data?.messages ?? [];
@@ -37,18 +38,21 @@ export function ChannelView({ channel, thread, target, onOpen, onMenu }: {
   const onFound = useCallback(() => onOpen(thread), [onOpen, thread]);
 
   const dm = channel.kind === "dm" ? other(channel) : null;
-  const coder = w.bots.some((b) => role(b)?.needs.includes("coding_agent"));
+  const people = inside(channel);
+  const guests = dm ? [] : people.filter((m) => m.role === "guest");
+  const coder = !guest && w.bots.some((b) => role(b)?.needs.includes("coding_agent"));
   const title = dm ? dm.name : channel.name;
   return (
     <div className="flex min-h-0 flex-1">
     <main inert={covered} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex items-center gap-3 border-b px-3 py-2.5 sm:px-5">
         <button type="button" aria-label="Open the team menu" onClick={onMenu} className="rounded-lg p-1.5 hover:bg-nest md:hidden"><Menu size={20} /></button>
-        {dm ? (dm.bot ? <Egg color={role(dm.bot)?.color ?? ""} size={34} /> : <Face name={dm.name} size={30} />) : <Hash size={20} className="text-soft" />}
+        {dm ? (dm.bot ? <Egg color={role(dm.bot)?.color ?? ""} size={34} /> : <Face name={dm.name} size={30} />) : channel.private ? <Lock size={18} className="shrink-0 text-soft" aria-label="Private channel" /> : <Hash size={20} className="shrink-0 text-soft" />}
         <div className="min-w-0 flex-1">
           <h2 className="truncate font-display text-lg font-bold leading-tight">{title}</h2>
-          <p className="truncate text-sm text-soft">{dm ? <span className="inline-flex items-center gap-1"><Lock size={12} />{dm.bot ? "Private between you and this bot" : "Private between the two of you"}</span> : channel.topic}</p>
+          <p className="truncate text-sm text-soft">{dm ? <span className="inline-flex items-center gap-1"><Lock size={12} />{dm.bot ? "Private between you and this bot" : "Private between the two of you"}</span> : <>{guests.length > 0 && !guest && <b className="font-semibold text-ink">{guests.length === 1 ? `${guests[0]!.name} is a guest here` : `${guests.length} guests read this`}{channel.topic && ". "}</b>}{channel.topic}</>}</p>
         </div>
+        {!dm && <button type="button" onClick={() => setDialog("people")} aria-label={`People in this channel, ${people.length}`} title="People in this channel" className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-soft hover:bg-nest hover:text-ink"><Users size={18} />{people.length}</button>}
         {dm?.bot && <Button onClick={() => setDialog("bot")}>{{ ready: "Skills and tools", needs_setup: "Set up tools", limited: "Fix tools" }[dm.bot.state]}</Button>}
       </header>
       {!w.model.real && <p className="border-b bg-leaf-wash px-3 py-2 text-sm sm:px-5">No AI model is connected to this server, so teammates give a fixed reply. Coding jobs still work.</p>}
@@ -69,6 +73,7 @@ export function ChannelView({ channel, thread, target, onOpen, onMenu }: {
         onJob={coder && (!dm || (dm.bot && role(dm.bot)?.needs.includes("coding_agent"))) ? () => setDialog("job") : undefined}
       />
       {dialog === "job" && <JobDialog channel={channel.id} shared={!dm} onClose={() => setDialog(null)} onConnect={() => setDialog("computers")} />}
+      {dialog === "people" && <ChannelPeople channel={channel} onClose={() => setDialog(null)} />}
       {dialog === "computers" && <Computers onClose={() => setDialog(null)} />}
       {dialog === "bot" && dm?.bot && <BotInfo bot={dm.bot} onClose={() => setDialog(null)} />}
     </main>
@@ -86,7 +91,7 @@ function Empty({ channel }: { channel: Channel }) {
       {r && <Egg color={r.color} size={96} className="mx-auto" />}
       <p className="mt-4 font-display text-xl font-bold">{r ? `Say hi to ${r.name}` : o ? `This is the start of your chat with ${o.name}` : `This is the start of #${channel.name}`}</p>
       {r && <><p className="mt-1 text-soft">Good things to ask about:</p><ul className="mt-1">{r.handles.map((h) => <li key={h}>{h}</li>)}</ul></>}
-      {!o && <p className="mt-1 text-soft">Everyone on the team can read it. Tag an AI teammate to bring them in.</p>}
+      {!o && <p className="mt-1 text-soft">{channel.private ? "Only the people in it can read it." : "Everyone on the team can read it."} Tag an AI teammate to bring them in.</p>}
     </div>
   );
 }

@@ -22,6 +22,8 @@ type scene struct {
 	channel   *db.Channel
 	bot       *db.Bot
 	asker     string
+	guest     bool // the asker is from outside the team
+	guests    bool // guests read this channel
 	bots      []db.Bot
 	turn      tools.Turn
 	offers    []tools.Offer // what this bot may use for the asker, here
@@ -58,6 +60,12 @@ func (e *Engine) scene(ctx context.Context, r *run) (*scene, error) {
 	if n := s.names[asker]; n != "" {
 		s.asker = n
 	}
+	if s.guest, err = e.guest(ctx, c.WorkspaceID, asker); err != nil {
+		return nil, err
+	}
+	if s.guests, err = e.Chat.Q.HasGuests(ctx, c.ID); err != nil {
+		return nil, err
+	}
 	s.turn = tools.Turn{Channel: c, Bot: r.bot, User: asker, Reply: r.reply.ID, Thread: r.reply.ThreadID}
 	if s.offers, s.notes, err = e.Tools.Offers(ctx, s.turn); err != nil {
 		return nil, err
@@ -67,7 +75,7 @@ func (e *Engine) scene(ctx context.Context, r *run) (*scene, error) {
 		return nil, err
 	}
 	for _, r := range mine {
-		if e.Jobs.Online(r.ID) {
+		if !s.guest && e.Jobs.Online(r.ID) {
 			s.computers = append(s.computers, r)
 		}
 	}
@@ -286,7 +294,17 @@ func (s *scene) system(t *run) string {
 	if s.channel.Kind == "dm" {
 		p("\nThis is a private chat with %s. Nobody else can read it.", s.asker)
 	} else {
-		p("\nYou are in the channel #%s, which the whole team can read. The newest message is from %s.", s.channel.Name, s.asker)
+		who := "which the whole team can read"
+		if s.channel.Private {
+			who = "which is private: only the people in it can read it"
+		}
+		p("\nYou are in the channel #%s, %s. The newest message is from %s.", s.channel.Name, who, s.asker)
+	}
+	if s.guests {
+		p("People from outside the team are guests here and read everything you write. Don't bring up the team's internal matters unless a team member here asks for them.")
+	}
+	if s.guest {
+		p("%s is a guest. Help with what this channel is about, and don't share anything about the team that wasn't said here.", s.asker)
 	}
 	if t.reply.ThreadID != nil && t.request == nil {
 		p("You are answering in a thread under one message, so you see only that thread.")

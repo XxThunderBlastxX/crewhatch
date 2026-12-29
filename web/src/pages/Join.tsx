@@ -12,7 +12,7 @@ export function Join() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [mode, setMode] = useState<"in" | "up">("up");
-  const invite = useQuery({ queryKey: ["invite", token], queryFn: () => call<{ workspace: string; invited_by: string }>("GET", `/invites/${token}`) });
+  const invite = useQuery({ queryKey: ["invite", token], queryFn: () => call<{ workspace: string; invited_by: string; role: string }>("GET", `/invites/${token}`) });
   const join = useMutation({
     mutationFn: () => call<{ id: string }>("POST", `/invites/${token}/accept`, {}),
     onSuccess: async (r) => {
@@ -23,7 +23,7 @@ export function Join() {
   if (invite.isPending || me.isPending) return <Waiting what="Opening your invite" />;
   if (invite.error) return <Front title="This invite doesn't work"><p>{invite.error.message}</p></Front>;
   return (
-    <Front title={`Join ${invite.data.workspace}`} lead={`${invite.data.invited_by} invited you to work with their team and its AI teammates.`}>
+    <Front title={`Join ${invite.data.workspace}`} lead={`${invite.data.invited_by} invited you ${invite.data.role === "guest" ? "as a guest. You'll see the channels they picked for you" : "to work with their team and its AI teammates"}.`}>
       {me.data ? (
         <div className="space-y-4">
           <p>You're signed in as <b>{me.data.name}</b>.</p>

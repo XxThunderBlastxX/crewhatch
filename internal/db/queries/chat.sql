@@ -1,5 +1,5 @@
 -- name: CreateChannel :one
-INSERT INTO channels (workspace_id, kind, name, topic, created_by) VALUES ($1, 'channel', $2, $3, $4) RETURNING *;
+INSERT INTO channels (workspace_id, kind, name, topic, created_by, private) VALUES ($1, 'channel', $2, $3, $4, $5) RETURNING *;
 
 -- name: EnsureDM :one
 INSERT INTO channels (workspace_id, kind, name, dm_key, created_by) VALUES ($1, 'dm', '', @dm_key::text, $2)
@@ -12,11 +12,8 @@ INSERT INTO channel_users (channel_id, user_id) VALUES ($1, $2) ON CONFLICT DO N
 INSERT INTO channel_bots (channel_id, bot_id) VALUES ($1, $2) ON CONFLICT DO NOTHING;
 
 -- name: GetVisibleChannel :one
--- The one place that decides whether a person may see a channel.
-SELECT c.* FROM channels c
-JOIN members m ON m.workspace_id = c.workspace_id AND m.user_id = @user_id
-WHERE c.id = @channel_id AND (c.kind = 'channel' OR EXISTS (
-    SELECT 1 FROM channel_users cu WHERE cu.channel_id = c.id AND cu.user_id = @user_id));
+SELECT c.* FROM channels c JOIN channel_viewers v ON v.channel_id = c.id
+WHERE c.id = @channel_id AND v.user_id = @user_id;
 
 -- name: ListVisibleChannels :many
 SELECT c.*,
@@ -24,13 +21,32 @@ SELECT c.*,
     coalesce((SELECT max(msg.seq) FROM messages msg WHERE msg.channel_id = c.id AND msg.thread_id IS NULL), 0)::bigint AS top_seq,
     coalesce((SELECT array_agg(cu.user_id) FROM channel_users cu WHERE cu.channel_id = c.id), '{}')::uuid[] AS user_ids,
     coalesce((SELECT array_agg(cb.bot_id) FROM channel_bots cb WHERE cb.channel_id = c.id), '{}')::uuid[] AS bot_ids
-FROM channels c
-WHERE c.workspace_id = @workspace_id AND (c.kind = 'channel' OR EXISTS (
-    SELECT 1 FROM channel_users cu WHERE cu.channel_id = c.id AND cu.user_id = @user_id))
+FROM channels c JOIN channel_viewers v ON v.channel_id = c.id
+WHERE c.workspace_id = @workspace_id AND v.user_id = @user_id
 ORDER BY c.kind, c.created_at;
 
--- name: ListChannelUsers :many
-SELECT user_id FROM channel_users WHERE channel_id = $1;
+-- name: ListChannelViewers :many
+SELECT user_id FROM channel_viewers WHERE channel_id = $1;
+
+-- name: CountHosts :one
+-- The people in a channel who aren't guests.
+SELECT count(*) FROM channel_viewers WHERE channel_id = $1 AND role <> 'guest';
+
+-- name: HasGuests :one
+SELECT EXISTS (SELECT 1 FROM channel_viewers WHERE channel_id = $1 AND role = 'guest');
+
+-- name: LockChannel :one
+SELECT * FROM channels WHERE id = $1 FOR UPDATE;
+
+-- name: RemoveChannelUser :execrows
+DELETE FROM channel_users WHERE channel_id = $1 AND user_id = $2;
+
+-- name: AddInvitedGuest :execrows
+-- Only where the person who invited them can still go.
+INSERT INTO channel_users (channel_id, user_id)
+SELECT v.channel_id, @guest_id FROM channel_viewers v JOIN invites i ON i.created_by = v.user_id AND i.workspace_id = v.workspace_id
+WHERE i.id = @invite_id AND v.channel_id = ANY(i.channel_ids)
+ON CONFLICT (channel_id, user_id) DO UPDATE SET user_id = excluded.user_id;
 
 -- name: ListChannelBots :many
 SELECT b.* FROM bots b JOIN channel_bots cb ON cb.bot_id = b.id WHERE cb.channel_id = $1;
@@ -113,22 +129,18 @@ DELETE FROM files WHERE message_id IS NULL AND created_at < now() - interval '1 
 
 -- name: SearchMessages :many
 -- longest is one of the words, on its own so the index can be used.
-SELECT msg.* FROM messages msg JOIN channels c ON c.id = msg.channel_id
-JOIN members m ON m.workspace_id = c.workspace_id AND m.user_id = @user_id
-WHERE c.workspace_id = @workspace_id AND (c.kind = 'channel' OR EXISTS (
-        SELECT 1 FROM channel_users cu WHERE cu.channel_id = c.id AND cu.user_id = @user_id))
-    AND (sqlc.narg('only_channel')::uuid IS NULL OR c.id = sqlc.narg('only_channel'))
+SELECT msg.* FROM messages msg JOIN channel_viewers v ON v.channel_id = msg.channel_id
+WHERE v.workspace_id = @workspace_id AND v.user_id = @user_id
+    AND (sqlc.narg('only_channel')::uuid IS NULL OR msg.channel_id = sqlc.narg('only_channel'))
     AND msg.status <> 'working' AND msg.body ILIKE @longest::text AND msg.body ILIKE ALL(@words::text[])
     AND msg.created_at < @before
 ORDER BY msg.created_at DESC LIMIT @max_rows;
 
 -- name: SearchFiles :many
-SELECT f.*, msg.thread_id, msg.created_at AS sent_at FROM files f JOIN channels c ON c.id = f.channel_id
+SELECT f.*, msg.thread_id, msg.created_at AS sent_at FROM files f JOIN channel_viewers v ON v.channel_id = f.channel_id
 JOIN messages msg ON msg.id = f.message_id
-JOIN members m ON m.workspace_id = c.workspace_id AND m.user_id = @user_id
-WHERE c.workspace_id = @workspace_id AND (c.kind = 'channel' OR EXISTS (
-        SELECT 1 FROM channel_users cu WHERE cu.channel_id = c.id AND cu.user_id = @user_id))
-    AND (sqlc.narg('only_channel')::uuid IS NULL OR c.id = sqlc.narg('only_channel'))
+WHERE v.workspace_id = @workspace_id AND v.user_id = @user_id
+    AND (sqlc.narg('only_channel')::uuid IS NULL OR f.channel_id = sqlc.narg('only_channel'))
     AND NOT f.deleted AND f.name ILIKE ALL(@words::text[])
 ORDER BY f.created_at DESC LIMIT 20;
 
@@ -140,10 +152,12 @@ ON CONFLICT (user_id, message_id) DO NOTHING RETURNING *;
 -- name: ListNotices :many
 SELECT n.*, msg.thread_id, msg.user_id AS from_user, msg.bot_id AS from_bot, msg.body FROM notices n
 JOIN messages msg ON msg.id = n.message_id
+JOIN channel_viewers v ON v.channel_id = n.channel_id AND v.user_id = n.user_id -- they may have left since
 WHERE n.workspace_id = $1 AND n.user_id = $2 ORDER BY n.created_at DESC LIMIT 60;
 
 -- name: CountUnreadNotices :one
-SELECT count(*) FROM notices WHERE workspace_id = $1 AND user_id = $2 AND NOT read;
+SELECT count(*) FROM notices n JOIN channel_viewers v ON v.channel_id = n.channel_id AND v.user_id = n.user_id
+WHERE n.workspace_id = $1 AND n.user_id = $2 AND NOT n.read;
 
 -- name: ReadNotices :execrows
 -- Seeing a channel, or one of its threads, clears what pointed there.

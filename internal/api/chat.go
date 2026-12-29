@@ -20,6 +20,7 @@ import (
 	"github.com/crewhatch/crewhatch/internal/chat"
 	"github.com/crewhatch/crewhatch/internal/db"
 	"github.com/crewhatch/crewhatch/internal/jobs"
+	"github.com/crewhatch/crewhatch/internal/tools"
 )
 
 const page = 50
@@ -299,6 +300,12 @@ func (s *Server) startJob(c *gin.Context) {
 		return
 	}
 	ch := channel(c)
+	if m, ok := s.channelMember(c); !ok {
+		return
+	} else if m.Role == tools.Guest {
+		refuse(c, 403, "Guests can't start coding jobs.")
+		return
+	}
 	list, err := s.Q.ListBots(c, ch.WorkspaceID)
 	if err != nil {
 		fail(c, err)
@@ -344,7 +351,7 @@ func (s *Server) stopJob(c *gin.Context) {
 	j := c.MustGet("job").(*db.Job)
 	if j.RequestedBy != me(c).ID {
 		m, err := s.Q.GetMember(c, db.GetMemberParams{WorkspaceID: j.WorkspaceID, UserID: me(c).ID})
-		if err != nil || m.Role == "member" {
+		if err != nil || !tools.IsAdmin(m.Role) {
 			refuse(c, 403, "Only the person who asked, or an admin, can stop this job.")
 			return
 		}

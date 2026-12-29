@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Refused, call, type Workspace } from "../api";
@@ -24,6 +24,7 @@ function Open({ id, channel }: { id: string; channel?: string }) {
   const navigate = useNavigate();
   const catalog = useCatalog();
   const { thread, m } = useSearch({ strict: false }) as { thread?: string; m?: string };
+  const qc = useQueryClient();
   const [menu, setMenu] = useState(false);
   const w = useQuery({ queryKey: ["workspace", id], queryFn: () => call<Workspace>("GET", `/workspaces/${id}`) });
   const go = useCallback((c: string, thread?: string | null, m?: string) => {
@@ -41,6 +42,12 @@ function Open({ id, channel }: { id: string; channel?: string }) {
   const notices = useNotices(id).data?.unread ?? 0;
   useEffect(() => { if (w.data) localStorage.setItem("workspace", id); }, [w.data, id]);
   useEffect(() => setMenu(false), [channel]);
+  // What was loaded from a channel goes away with access to it.
+  useEffect(() => {
+    if (!w.data) return;
+    const mine = new Set(w.data.channels.map((c) => c.id));
+    for (const kind of ["messages", "thread"]) qc.removeQueries({ queryKey: [kind], predicate: (q) => !mine.has(q.queryKey[1] as string) });
+  }, [w.data, qc]);
   const current = w.data?.channels.find((c) => c.id === channel);
   useEffect(() => {
     if (!w.data || !catalog.data) return;
@@ -62,6 +69,12 @@ function Open({ id, channel }: { id: string; channel?: string }) {
   if (!value) return <Waiting what="Opening your team" />;
   if (!current) {
     const first = value.w.channels.find((c) => c.kind === "channel");
+    if (!first && !w.isFetching)
+      return (
+        <div className="grid h-full place-items-center p-6 text-center">
+          <div className="space-y-4"><p>You aren't in any channel of {value.w.name} right now. Ask the person who invited you to add you to one.</p><div className="flex justify-center gap-2"><Button onClick={() => w.refetch()}>Look again</Button><Button look="quiet" onClick={() => call("POST", "/auth/logout").then(() => location.assign("/sign-in"))}>Sign out</Button></div></div>
+        </div>
+      );
     return first && !w.isFetching ? <Navigate to="/w/$workspace/c/$channel" params={{ workspace: id, channel: first.id }} replace /> : <Waiting what="Opening your team" />;
   }
   return (

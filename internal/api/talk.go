@@ -89,7 +89,7 @@ func (s *Server) tell(c *gin.Context, ch *db.Channel, m *chat.Message) {
 		return slices.DeleteFunc(list, func(u uuid.UUID) bool { return u == *m.UserID })
 	}
 	if ch.Kind == "dm" {
-		users, err := s.Q.ListChannelUsers(c, ch.ID)
+		users, err := s.Q.ListChannelViewers(c, ch.ID)
 		if err != nil {
 			slog.Error("nobody was notified", "error", err)
 			return

@@ -626,7 +626,8 @@ func (q *Queries) ListInterruptedRequests(ctx context.Context) ([]BotRequest, er
 }
 
 const listNotes = `-- name: ListNotes :many
-SELECT id, workspace_id, level, channel_id, bot_id, user_id, text, written_by, source_id, created_at, updated_at FROM notes WHERE workspace_id = $1 AND (level <> 'private' OR user_id = $2) ORDER BY created_at DESC LIMIT 500
+SELECT id, workspace_id, level, channel_id, bot_id, user_id, text, written_by, source_id, created_at, updated_at FROM notes n WHERE n.workspace_id = $1 AND (n.level IN ('team', 'bot') OR (n.level = 'private' AND n.user_id = $2)
+    OR (n.level = 'channel' AND EXISTS (SELECT 1 FROM channel_viewers v WHERE v.channel_id = n.channel_id AND v.user_id = $2))) ORDER BY created_at DESC LIMIT 500
 `
 
 type ListNotesParams struct {
@@ -634,7 +635,8 @@ type ListNotesParams struct {
 	UserID      uuid.UUID `json:"user_id"`
 }
 
-// What one person may see: shared notes, and their own private ones.
+// What one person may see: shared notes, those of channels they are in, and
+// their own private ones.
 func (q *Queries) ListNotes(ctx context.Context, arg ListNotesParams) ([]Note, error) {
 	rows, err := q.db.Query(ctx, listNotes, arg.WorkspaceID, arg.UserID)
 	if err != nil {
@@ -704,24 +706,27 @@ func (q *Queries) ListNotesForMessages(ctx context.Context, messageIds []uuid.UU
 }
 
 const listNotesForTurn = `-- name: ListNotesForTurn :many
-SELECT id, workspace_id, level, channel_id, bot_id, user_id, text, written_by, source_id, created_at, updated_at FROM notes WHERE workspace_id = $1 AND (level = 'team' OR (level = 'channel' AND channel_id = $2)
-    OR (level = 'bot' AND bot_id = $3) OR (level = 'private' AND user_id = $4 AND $5::boolean))
+SELECT id, workspace_id, level, channel_id, bot_id, user_id, text, written_by, source_id, created_at, updated_at FROM notes WHERE workspace_id = $1 AND ((level = 'channel' AND channel_id = $2)
+    OR (NOT $3::boolean AND (level = 'team' OR (level = 'bot' AND bot_id = $4))) OR (level = 'private' AND user_id = $5 AND $6::boolean))
 ORDER BY updated_at DESC LIMIT 100
 `
 
 type ListNotesForTurnParams struct {
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
 	ChannelID   *uuid.UUID `json:"channel_id"`
+	ForGuest    bool       `json:"for_guest"`
 	BotID       *uuid.UUID `json:"bot_id"`
 	UserID      uuid.UUID  `json:"user_id"`
 	InPrivate   bool       `json:"in_private"`
 }
 
-// Private notes come along only in that person's private chats.
+// Private notes come along only in that person's private chats. A guest gets
+// only what was noted for the channel they are in.
 func (q *Queries) ListNotesForTurn(ctx context.Context, arg ListNotesForTurnParams) ([]Note, error) {
 	rows, err := q.db.Query(ctx, listNotesForTurn,
 		arg.WorkspaceID,
 		arg.ChannelID,
+		arg.ForGuest,
 		arg.BotID,
 		arg.UserID,
 		arg.InPrivate,

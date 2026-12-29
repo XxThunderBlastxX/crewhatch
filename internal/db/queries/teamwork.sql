@@ -99,13 +99,16 @@ INSERT INTO notes (workspace_id, level, channel_id, bot_id, user_id, text, writt
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *;
 
 -- name: ListNotes :many
--- What one person may see: shared notes, and their own private ones.
-SELECT * FROM notes WHERE workspace_id = $1 AND (level <> 'private' OR user_id = $2) ORDER BY created_at DESC LIMIT 500;
+-- What one person may see: shared notes, those of channels they are in, and
+-- their own private ones.
+SELECT * FROM notes n WHERE n.workspace_id = @workspace_id AND (n.level IN ('team', 'bot') OR (n.level = 'private' AND n.user_id = @user_id)
+    OR (n.level = 'channel' AND EXISTS (SELECT 1 FROM channel_viewers v WHERE v.channel_id = n.channel_id AND v.user_id = @user_id))) ORDER BY created_at DESC LIMIT 500;
 
 -- name: ListNotesForTurn :many
--- Private notes come along only in that person's private chats.
-SELECT * FROM notes WHERE workspace_id = @workspace_id AND (level = 'team' OR (level = 'channel' AND channel_id = @channel_id)
-    OR (level = 'bot' AND bot_id = @bot_id) OR (level = 'private' AND user_id = @user_id AND @in_private::boolean))
+-- Private notes come along only in that person's private chats. A guest gets
+-- only what was noted for the channel they are in.
+SELECT * FROM notes WHERE workspace_id = @workspace_id AND ((level = 'channel' AND channel_id = @channel_id)
+    OR (NOT @for_guest::boolean AND (level = 'team' OR (level = 'bot' AND bot_id = @bot_id))) OR (level = 'private' AND user_id = @user_id AND @in_private::boolean))
 ORDER BY updated_at DESC LIMIT 100;
 
 -- name: GetNote :one

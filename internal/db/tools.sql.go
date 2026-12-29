@@ -445,7 +445,7 @@ func (q *Queries) GetWorkbook(ctx context.Context, arg GetWorkbookParams) (Workb
 
 const listActivity = `-- name: ListActivity :many
 SELECT t.id, t.workspace_id, t.channel_id, t.reply_id, t.message_id, t.bot_id, t.requested_by, t.category, t.option_id, t.connection_id, t.source, t.tool, t.title, t.input, t.changes, t.status, t.result, t.decided_by, t.resumed, t.created_at, t.finished_at, b.name AS bot_name, u.name AS requester_name, coalesce(d.name, '')::text AS decider_name,
-    (c.kind = 'dm' AND NOT EXISTS (SELECT 1 FROM channel_users cu WHERE cu.channel_id = c.id AND cu.user_id = $1))::boolean AS private
+    (NOT EXISTS (SELECT 1 FROM channel_viewers v WHERE v.channel_id = c.id AND v.user_id = $1))::boolean AS private
 FROM tool_calls t JOIN bots b ON b.id = t.bot_id JOIN users u ON u.id = t.requested_by
 JOIN channels c ON c.id = t.channel_id LEFT JOIN users d ON d.id = t.decided_by
 WHERE t.workspace_id = $2 AND t.created_at < $3

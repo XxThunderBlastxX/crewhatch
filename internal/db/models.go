@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Bot struct {
@@ -18,6 +19,26 @@ type Bot struct {
 	Name        string    `json:"name"`
 	Handle      string    `json:"handle"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+type BotRequest struct {
+	ID          uuid.UUID  `json:"id"`
+	TaskID      uuid.UUID  `json:"task_id"`
+	MessageID   uuid.UUID  `json:"message_id"`
+	FromReply   uuid.UUID  `json:"from_reply"`
+	FromBot     uuid.UUID  `json:"from_bot"`
+	ToBot       uuid.UUID  `json:"to_bot"`
+	RequestedBy uuid.UUID  `json:"requested_by"`
+	Goal        string     `json:"goal"`
+	Context     string     `json:"context"`
+	Wants       string     `json:"wants"`
+	Question    string     `json:"question"`
+	Reply       string     `json:"reply"`
+	Answer      string     `json:"answer"`
+	Reused      bool       `json:"reused"`
+	Status      string     `json:"status"`
+	CreatedAt   time.Time  `json:"created_at"`
+	FinishedAt  *time.Time `json:"finished_at"`
 }
 
 type BotTool struct {
@@ -111,6 +132,14 @@ type JobEvent struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type Limit struct {
+	WorkspaceID  uuid.UUID `json:"workspace_id"`
+	TaskRequests int32     `json:"task_requests"`
+	TaskTokens   int64     `json:"task_tokens"`
+	TeamMonthly  int64     `json:"team_monthly"`
+	BotMonthly   int64     `json:"bot_monthly"`
+}
+
 type Member struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
 	UserID      uuid.UUID `json:"user_id"`
@@ -129,6 +158,20 @@ type Message struct {
 	Status    string     `json:"status"`
 	ClientID  *string    `json:"client_id"`
 	CreatedAt time.Time  `json:"created_at"`
+}
+
+type Note struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Level       string     `json:"level"`
+	ChannelID   *uuid.UUID `json:"channel_id"`
+	BotID       *uuid.UUID `json:"bot_id"`
+	UserID      uuid.UUID  `json:"user_id"`
+	Text        string     `json:"text"`
+	WrittenBy   *uuid.UUID `json:"written_by"`
+	SourceID    *uuid.UUID `json:"source_id"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 type Runner struct {
@@ -157,6 +200,25 @@ type Session struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type Task struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	ChannelID   uuid.UUID  `json:"channel_id"`
+	MessageID   uuid.UUID  `json:"message_id"`
+	RequestedBy uuid.UUID  `json:"requested_by"`
+	Status      string     `json:"status"`
+	Requests    int32      `json:"requests"`
+	Tokens      int64      `json:"tokens"`
+	StoppedBy   *uuid.UUID `json:"stopped_by"`
+	Deadline    time.Time  `json:"deadline"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+type TaskReply struct {
+	ReplyID uuid.UUID `json:"reply_id"`
+	TaskID  uuid.UUID `json:"task_id"`
+}
+
 type ToolCall struct {
 	ID           uuid.UUID       `json:"id"`
 	WorkspaceID  uuid.UUID       `json:"workspace_id"`
@@ -179,6 +241,13 @@ type ToolCall struct {
 	Resumed      bool            `json:"resumed"`
 	CreatedAt    time.Time       `json:"created_at"`
 	FinishedAt   *time.Time      `json:"finished_at"`
+}
+
+type Usage struct {
+	BotID       uuid.UUID   `json:"bot_id"`
+	Month       pgtype.Date `json:"month"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	Tokens      int64       `json:"tokens"`
 }
 
 type User struct {

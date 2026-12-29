@@ -426,6 +426,14 @@ func (s *Service) do(ctx context.Context, c db.ToolCall, o *Offer) (string, bool
 		return "", true, err
 	}
 	text, failed, broken := s.net.call(ctx, *t, c.Tool, c.Input)
+	if broken != nil && ctx.Err() != nil {
+		// Someone pressed Stop or time ran out. That says nothing about the tool.
+		text = "Stopped before " + o.Conn.Name + " answered."
+		if c.Changes {
+			text += " It may still have happened, so check there before trying again."
+		}
+		return text, true, nil
+	}
 	problem := ""
 	if broken != nil {
 		problem = broken.Error()
@@ -559,6 +567,15 @@ func (s *Service) Decide(ctx context.Context, id, user uuid.UUID, yes bool) erro
 		s.Settled(context.WithoutCancel(ctx), c.ReplyID)
 	}
 	return nil
+}
+
+// DeclineTask says no to everything in a task that still waits for a yes.
+func (s *Service) DeclineTask(ctx context.Context, task, user uuid.UUID) error {
+	list, err := s.Chat.Q.DeclineTaskActions(ctx, db.DeclineTaskActionsParams{TaskID: task, DecidedBy: &user})
+	for _, c := range list {
+		s.card(ctx, c, "declined")
+	}
+	return err
 }
 
 // recheck asks whether the person who asked could still have this done.

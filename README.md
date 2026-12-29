@@ -2,7 +2,7 @@
 
 A team chat where some of your teammates are AI. Name your team, pick who you need (CTO, Engineer, Marketer and more), then tag them in channels or message them privately. The Engineer works with the coding agent already on your own computer.
 
-Phases 1 and 3 of the build plan are in: the web app with coding jobs, and teammates that use real tools.
+Phases 1, 3 and 4 of the build plan are in: the web app with coding jobs, teammates that use real tools, and teammates that ask each other for help.
 
 ## Start it
 
@@ -63,6 +63,22 @@ What a teammate may do is decided for each action: it goes ahead, asks first, or
 
 To try connecting a tool without an account, run `go run ./e2e/fake-hr`, start the server with `CREWHATCH_LOCAL_TOOLS=127.0.0.1:4020`, and connect `http://127.0.0.1:4020/mcp` with the key `demo-key`.
 
+## Teammates that ask each other
+
+When a teammate needs something another one handles, it asks. The Engineer gets prices from the Marketer, for example. Each request shows as a card in the chat, so everyone can follow it.
+
+- The teammate that is asked sees only the request, not the rest of the chat. It can answer, ask one question back, or decline.
+- It works for the person who asked first, in the same chat. So nobody gets private records by sending another teammate for them.
+- **Stop** under your message ends every step it set off. Coding jobs that already run have their own Stop.
+- One message can set off 8 requests, at most 3 deep, and has 10 minutes and one shared budget. Then the teammates say what is left.
+- Under **Usage and limits**, admins see what was used this month and change the limits. They get a warning at 80%. One answer can go a little over a limit, because its size is known only afterwards. Set a spending limit with your model provider too.
+
+**Team memory** holds notes that teammates read before they answer. Ask one to remember something, or add a note yourself. A note is for the whole team, one channel, one teammate, or only you.
+
+- What you say in a private chat is only ever saved for you, until you share it.
+- Teammates that can use private records, such as HR, never write to the shared memory. Nor does any teammate in a task that used such records. Don't put those facts in yourself either, because the app can't recognise them in ordinary chat.
+- You can edit or delete notes that came from you. Admins can do that for every shared note.
+
 ## What works, and what comes later
 
 | Works now | Comes later |
@@ -72,7 +88,7 @@ To try connecting a tool without an account, run `go run ./e2e/fake-hr`, start t
 | Channels, tags, private chats, unread marks, live updates | Threads, files, search, private channels, notifications |
 | Built-in Excel files, tools with an MCP address, approvals, activity log | Browser sign-in (OAuth) for tools, personal connections, built-in team files, deleting Excel rows |
 | Coding jobs with Claude Code and Codex | Pull requests, other agents, a shared runner |
-| | Bots asking each other, budgets, team memory |
+| Teammates asking each other, limits, Stop, team memory | Scheduled tasks |
 | | The GPUI desktop app |
 
 ## Settings
@@ -99,7 +115,7 @@ cmd/crewhatch          the server
 cmd/crewhatch-runner   the program on each person's computer
 internal/api           HTTP, live updates and permission checks
 internal/chat          messages, and who may see them
-internal/bots          what a bot knows, and when it answers
+internal/bots          what a bot knows, when it answers, whom it asks, limits and memory
 internal/tools         the one way bots reach tools: rules, keys, approvals, Excel, MCP
 internal/jobs          coding jobs, server side
 internal/runner        coding jobs, on the person's computer

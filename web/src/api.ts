@@ -35,7 +35,7 @@ export type Runner = {
 };
 export type Workspace = {
   id: string; name: string; role: Member["role"]; members: Member[]; bots: Bot[]; channels: Channel[];
-  runners: Runner[]; model: { name: string; real: boolean }; downloads: string[];
+  runners: Runner[]; model: { name: string; real: boolean }; downloads: string[]; warnings: string[];
 };
 export type JobStatus = "proposed" | "queued" | "running" | "done" | "failed" | "stopped";
 export type Job = {
@@ -45,7 +45,19 @@ export type Job = {
 export type Message = {
   id: string; channel_id: string; seq: number; rev: number; user_id: string | null; bot_id: string | null;
   body: string; status: "working" | "done" | "error"; client_id: string | null; created_at: string; job?: Job; action?: Action;
+  task?: Task; request?: BotRequest; notes?: Note[];
 };
+export type Task = { id: string; requested_by: string; status: "running" | "done" | "stopped"; stopped_by: string | null };
+export type BotRequest = {
+  id: string; from_bot: string; to_bot: string; goal: string; context: string; wants: string; question: string; reply: string; answer: string;
+  reused: boolean; status: "working" | "question" | "done" | "declined" | "failed" | "stopped";
+};
+export type Note = {
+  id: string; level: "team" | "channel" | "bot" | "private"; channel_id: string | null; bot_id: string | null; user_id: string;
+  text: string; written_by: string | null; updated_at: string;
+};
+export type Limits = { task_requests: number; task_tokens: number; team_monthly: number; bot_monthly: number };
+export type Usage = { limits: Limits; team: number; bots: Record<string, number> };
 export type JobEvent = { job_id: string; n: number; kind: string; text: string };
 
 export class Refused extends Error {

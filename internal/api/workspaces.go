@@ -17,6 +17,7 @@ import (
 	"github.com/crewhatch/crewhatch/internal/db"
 	"github.com/crewhatch/crewhatch/internal/hub"
 	"github.com/crewhatch/crewhatch/internal/jobs"
+	"github.com/crewhatch/crewhatch/internal/tools"
 )
 
 func (s *Server) createWorkspace(c *gin.Context) {
@@ -234,8 +235,21 @@ func (s *Server) showWorkspace(c *gin.Context) {
 		agents, repos := jobs.Offers(r)
 		computers[i] = runnerView{r.ID, r.Name, s.Jobs.Online(r.ID), agents, repos}
 	}
+	warnings := []string{}
+	if tools.IsAdmin(member(c).Role) {
+		m, err := s.Bots.Meter(c, id)
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		list := make([]db.Bot, len(crew))
+		for i, b := range crew {
+			list[i] = b.Bot
+		}
+		warnings = m.Warnings(list)
+	}
 	c.JSON(200, gin.H{
-		"id": w.ID, "name": w.Name, "role": member(c).Role,
+		"id": w.ID, "name": w.Name, "role": member(c).Role, "warnings": warnings,
 		"members": members, "bots": crew, "channels": channels, "runners": computers,
 		"model":     gin.H{"name": s.Model.Name(), "real": s.Model.Real()},
 		"downloads": s.runners(),

@@ -45,6 +45,8 @@ func ask() (Request, *[]string, *string) {
 			*called = name + string(in)
 			return "tool says ok", false
 		},
+		Check: func(context.Context) error { return nil },
+		Used:  func(int64) {},
 	}, parts, called
 }
 
@@ -124,5 +126,32 @@ func TestTroubleIsExplainedWithoutDetails(t *testing.T) {
 	r, _, _ := ask()
 	if _, err := New(&config.Config{Provider: "anthropic", Model: "m", AnthropicKey: "k"}).Reply(context.Background(), r); err == nil || !strings.Contains(err.Error(), "declined") {
 		t.Errorf("a refusal should say so, got %v", err)
+	}
+}
+
+func TestUsageIsCountedAndCheckEndsTheReply(t *testing.T) {
+	use := event("content_block_start", `{"type":"content_block_start","index":INDEX,"content_block":{"type":"tool_use","id":"t1","name":"do","input":{}}}`)
+	claude, claudeBodies := serve(t, 200, claudeSays("tool_use", words("Looking."), use))
+	call := chunk(`{"role":"assistant","content":"Looking.","tool_calls":[{"index":0,"id":"t1","type":"function","function":{"name":"do","arguments":"{}"}}]}`, `"tool_calls"`)
+	counted, countedBodies := serve(t, 200, call+`data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[],"usage":{"prompt_tokens":30,"completion_tokens":12,"total_tokens":42}}`+"\n\ndata: [DONE]\n\n")
+	silent, silentBodies := serve(t, 200, call+"data: [DONE]\n\n")
+	t.Setenv("ANTHROPIC_BASE_URL", claude)
+	for name, c := range map[string]struct {
+		config *config.Config
+		bodies *[]string
+		ok     func(int64) bool
+	}{
+		"anthropic":       {&config.Config{Provider: "anthropic", Model: "m", AnthropicKey: "k"}, claudeBodies, func(n int64) bool { return n == 2 }},
+		"openai":          {&config.Config{Provider: "openai", Model: "m", OpenAIBaseURL: counted}, countedBodies, func(n int64) bool { return n == 42 }},
+		"without a count": {&config.Config{Provider: "openai", Model: "m", OpenAIBaseURL: silent}, silentBodies, func(n int64) bool { return n > 20 && n < 500 }},
+	} {
+		r, _, _ := ask()
+		stop, used := errors.New("stop"), int64(0)
+		r.Used = func(n int64) { used += n }
+		r.Check = func(context.Context) error { return stop }
+		said, err := New(c.config).Reply(context.Background(), r)
+		if !errors.Is(err, stop) || said != "Looking." || len(*c.bodies) != 1 || !c.ok(used) {
+			t.Errorf("%s: said %q, %v, %d requests, %d tokens", name, said, err, len(*c.bodies), used)
+		}
 	}
 }

@@ -19,6 +19,11 @@ type Message struct {
 	db.Message
 	Job    *Job         `json:"job,omitempty"`
 	Action *db.ToolCall `json:"action,omitempty"`
+	// Task is what a person's message set off, Request is one bot asking
+	// another, and Notes are what a bot saved to memory in this message.
+	Task    *db.Task       `json:"task,omitempty"`
+	Request *db.BotRequest `json:"request,omitempty"`
+	Notes   []db.Note      `json:"notes,omitempty"`
 }
 
 // Job is the coding job a message carries.
@@ -106,16 +111,37 @@ func (s *Service) Update(ctx context.Context, channel, id uuid.UUID, body, statu
 	})
 }
 
-// Views adds the coding job or tool action to the messages that carry one.
+// Touch sends a message again because something it carries changed.
+func (s *Service) Touch(ctx context.Context, channel, id uuid.UUID) error {
+	_, err := s.inChannel(ctx, channel, func(_ pgx.Tx, q *db.Queries, rev int64) (*db.Message, error) {
+		m, err := q.TouchMessage(ctx, db.TouchMessageParams{ID: id, Rev: rev})
+		return &m, err
+	})
+	return err
+}
+
+// Views adds what a message carries: a coding job, a tool action, a request
+// and so on.
 func (s *Service) Views(ctx context.Context, list []db.Message) ([]Message, error) {
 	out := make([]Message, len(list))
-	var ids []uuid.UUID
+	var ids, people []uuid.UUID
 	at := map[uuid.UUID]int{}
 	for i, m := range list {
 		out[i].Message = m
+		at[m.ID] = i
 		if m.BotID != nil {
 			ids = append(ids, m.ID)
-			at[m.ID] = i
+		} else {
+			people = append(people, m.ID)
+		}
+	}
+	if len(people) > 0 {
+		tasks, err := s.Q.ListTasksForMessages(ctx, people)
+		if err != nil {
+			return nil, err
+		}
+		for i, t := range tasks {
+			out[at[t.MessageID]].Task = &tasks[i]
 		}
 	}
 	if len(ids) == 0 {
@@ -140,6 +166,21 @@ func (s *Service) Views(ctx context.Context, list []db.Message) ([]Message, erro
 	}
 	for i, a := range actions {
 		out[at[*a.MessageID]].Action = &actions[i]
+	}
+	requests, err := s.Q.ListRequestsForMessages(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, r := range requests {
+		out[at[r.MessageID]].Request = &requests[i]
+	}
+	notes, err := s.Q.ListNotesForMessages(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range notes {
+		m := &out[at[*n.SourceID]]
+		m.Notes = append(m.Notes, n)
 	}
 	return out, nil
 }

@@ -19,6 +19,32 @@ function script(body) {
     ];
     return steps[Math.min(turns, 3)];
   }
+  // Teammates asking each other, and memory.
+  const latest = JSON.stringify(body.messages.at(-1).content);
+  const now = latest.slice(latest.lastIndexOf("Asha: ") + 1); // earlier messages are joined to it
+  const asked = flat.includes("asks you for help with a task");
+  const answered = now.includes("tool_result");
+  if (asked && /price/i.test(flat)) return [{ text: "| Company | Starting price | Source |\n|---|---|---|\n| Northwind | $29 a month | northwind.example/pricing |\n| Fabrikam | $99 a month | fabrikam.example/plans |\n| Contoso | free | contoso.example |\n\nChecked today. Fabrikam bills by the year." }];
+  if (asked && /features/i.test(flat)) return [{ text: "The page can show **price**, **plan name** and **billing period**. Limits: no more than 4 plans, and names up to 24 characters.\n\nSource: the shop repository's README." }];
+  if (asked && /take forever/i.test(flat)) return [{ text: "Working through it. " + "Still going. ".repeat(400) }];
+  if (asked && /round and round/i.test(flat)) {
+    if (tools.includes("ask_teammate") && !/requests between teammates/.test(now)) return [{ tool: "ask_teammate", input: { teammate: /You are Engineer/.test(JSON.stringify(body.system)) ? "Designer" : "Engineer", goal: `Go round and round ${Math.random()}`, context: "", wants: "" } }];
+    return [{ text: "I couldn't pass it on any further." }];
+  }
+  const ask = (teammate, goal, context, wants) => [{ text: "I'll ask a teammate for that." }, { tool: "ask_teammate", input: { teammate, goal, context, wants } }];
+  if (tools.includes("ask_teammate") && !asked) {
+    if (/price table/i.test(now) && !answered) return ask("Marketer", "Find what our three main competitors charge", "Asha wants a price table on the shop's landing page. Northwind, Fabrikam and Contoso are the ones that matter.", "A table with company, starting price and source");
+    if (/pricing page/i.test(now) && !answered) return ask("Engineer", "List the features the pricing page can use, and its limits", "I'm designing the pricing page for the shop.", "A short list of features and limits");
+    if (/take forever/i.test(now) && !answered) return ask("Marketer", "Take forever on this", "", "");
+    if (/round and round/i.test(now) && !(/requests between teammates/.test(now))) return ask("Designer", `Go round and round ${Math.random()}`, "", "");
+    if (answered && /answered:|couldn't|had its/.test(now)) return [{ text: /Northwind/.test(now) ? "Here's what the price table needs. The numbers come from Marketer, checked today:\n\n- Northwind: $29 a month\n- Fabrikam: $99 a month, billed by the year\n- Contoso: free\n\nShall I propose a job that adds it to the landing page?" : /billing period/.test(now) ? "I'd use three cards side by side, each with the plan name, price and billing period. Engineer says four plans is the most it can show." : "That's as far as I got. What is left: a real answer from someone." }];
+  }
+  if (tools.includes("remember")) {
+    const fact = /remember that ([^"\\]+)/i.exec(now)?.[1];
+    const level = body.tools.find((t) => t.name === "remember").input_schema.properties.level.enum[0];
+    if (fact && !answered) return [{ tool: "remember", input: { text: fact, level } }];
+    if (answered && /Saved\. The person/.test(now)) return [{ text: "I'll keep that in mind." }];
+  }
   if (tools.includes("propose_coding_job")) {
     const last = JSON.stringify(body.messages.at(-1));
     if (last.includes("tool_result")) return [{ text: "The task is below. Press **Start on my computer** when it looks right." }];
@@ -51,7 +77,7 @@ http.createServer(async (req, res) => {
   if (req.url.includes("count_tokens")) return res.writeHead(200, { "content-type": "application/json" }).end('{"input_tokens":10}');
   const body = JSON.parse(raw);
   const blocks = script(body);
-  const usage = { input_tokens: 10, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+  const usage = { input_tokens: 2400, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
   const stop = blocks.some((b) => b.tool) ? "tool_use" : "end_turn";
   const id = "msg_" + Math.random().toString(36).slice(2);
   const content = blocks.map((b, i) => (b.tool ? { type: "tool_use", id: `toolu_${id}_${i}`, name: b.tool, input: b.input } : { type: "text", text: b.text }));

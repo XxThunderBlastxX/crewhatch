@@ -1,0 +1,52 @@
+-- name: CreateWorkspace :one
+INSERT INTO workspaces (name, created_by) VALUES ($1, $2) RETURNING *;
+
+-- name: GetWorkspace :one
+SELECT * FROM workspaces WHERE id = $1;
+
+-- name: ListWorkspacesForUser :many
+SELECT w.id, w.name, m.role FROM workspaces w JOIN members m ON m.workspace_id = w.id
+WHERE m.user_id = $1 ORDER BY w.created_at;
+
+-- name: AddMember :exec
+INSERT INTO members (workspace_id, user_id, role) VALUES ($1, $2, $3)
+ON CONFLICT (workspace_id, user_id) DO NOTHING;
+
+-- name: GetMember :one
+SELECT * FROM members WHERE workspace_id = $1 AND user_id = $2;
+
+-- name: ListMembers :many
+SELECT u.id, u.name, m.role FROM members m JOIN users u ON u.id = m.user_id
+WHERE m.workspace_id = $1 ORDER BY m.joined_at, u.name;
+
+-- name: RemoveMember :execrows
+DELETE FROM members WHERE workspace_id = $1 AND user_id = $2 AND role <> 'owner';
+
+-- name: CreateInvite :one
+INSERT INTO invites (workspace_id, token_hash, role, created_by, max_uses, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6) RETURNING *;
+
+-- name: GetInvite :one
+SELECT i.*, w.name AS workspace_name, u.name AS inviter_name
+FROM invites i JOIN workspaces w ON w.id = i.workspace_id JOIN users u ON u.id = i.created_by
+WHERE i.token_hash = $1 AND i.expires_at > now() AND i.uses < i.max_uses;
+
+-- name: UseInvite :one
+UPDATE invites SET uses = uses + 1
+WHERE token_hash = $1 AND expires_at > now() AND uses < max_uses RETURNING *;
+
+-- name: CreateBot :one
+INSERT INTO bots (workspace_id, role_id, name, handle) VALUES ($1, $2, $3, $4) RETURNING *;
+
+-- name: ListBots :many
+SELECT * FROM bots WHERE workspace_id = $1 ORDER BY created_at, name;
+
+-- name: GetBot :one
+SELECT * FROM bots WHERE id = $1;
+
+-- name: ListBotTools :many
+SELECT t.* FROM bot_tools t JOIN bots b ON b.id = t.bot_id WHERE b.workspace_id = $1;
+
+-- name: SetBotTool :exec
+INSERT INTO bot_tools (bot_id, category, option_id) VALUES ($1, $2, $3)
+ON CONFLICT (bot_id, category) DO UPDATE SET option_id = excluded.option_id, updated_at = now();

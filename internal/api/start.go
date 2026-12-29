@@ -1,0 +1,69 @@
+package api
+
+import (
+	"context"
+	"io/fs"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/crewhatch/crewhatch/internal/bots"
+	"github.com/crewhatch/crewhatch/internal/chat"
+	"github.com/crewhatch/crewhatch/internal/config"
+	"github.com/crewhatch/crewhatch/internal/db"
+	"github.com/crewhatch/crewhatch/internal/hub"
+	"github.com/crewhatch/crewhatch/internal/jobs"
+	"github.com/crewhatch/crewhatch/internal/model"
+	"github.com/crewhatch/crewhatch/internal/roles"
+)
+
+// New puts the server together. Call close when it is done.
+func New(ctx context.Context, cfg *config.Config, roleFiles, web fs.FS, m model.Model) (s *Server, stop func(), err error) {
+	cat, err := roles.Load(roleFiles)
+	if err != nil {
+		return nil, nil, err
+	}
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := db.Migrate(ctx, pool); err != nil {
+		pool.Close()
+		return nil, nil, err
+	}
+	h := hub.New()
+	c := chat.New(pool, h)
+	j := jobs.New(c)
+	e, err := bots.New(c, j, cat, m)
+	if err == nil {
+		err = e.Run(ctx)
+	}
+	if err != nil {
+		pool.Close()
+		return nil, nil, err
+	}
+	tidy, cancel := context.WithCancel(ctx)
+	go func() {
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for {
+			if err := c.Q.DeleteExpired(tidy); err != nil && tidy.Err() == nil {
+				slog.Warn("couldn't clear old sessions", "error", err)
+			}
+			select {
+			case <-tidy.Done():
+				return
+			case <-t.C:
+			}
+		}
+	}()
+	s = &Server{Config: cfg, Q: c.Q, Chat: c, Hub: h, Bots: e, Jobs: j, Catalog: cat, Model: m, Web: web}
+	return s, func() {
+		cancel()
+		wait, done := context.WithTimeout(context.Background(), 10*time.Second)
+		defer done()
+		e.Stop(wait)
+		pool.Close()
+	}, nil
+}

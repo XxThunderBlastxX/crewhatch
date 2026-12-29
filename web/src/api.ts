@@ -1,0 +1,63 @@
+export type Role = {
+  id: string; name: string; title: string; handle: string; color: string; recommended: boolean;
+  description: string; handles: string[]; asks: Record<string, string>; needs: string[]; extras: string[];
+  rules: string[]; skills: { name: string; description: string }[];
+};
+export type Category = { id: string; name: string; description: string; options: { id: string; name: string; works: boolean }[] };
+export type Catalog = { roles: Role[]; categories: Category[] };
+export type Me = { id: string; name: string; email: string; workspaces: { id: string; name: string; role: string }[] };
+export type Member = { id: string; name: string; role: "owner" | "admin" | "member"; online: boolean };
+export type Tool = { category: string; required: boolean; option: string; status: "connected" | "chosen" | "empty" };
+export type Bot = { id: string; role_id: string; name: string; handle: string; tools: Tool[]; state: "ready" | "needs_setup" };
+export type Channel = {
+  id: string; kind: "channel" | "dm"; name: string; topic: string; read_seq: number; top_seq: number;
+  user_ids: string[]; bot_ids: string[];
+};
+export type Runner = {
+  id: string; name: string; online: boolean;
+  agents: { id: string; name: string; version: string }[]; repos: { name: string; branch: string }[];
+};
+export type Workspace = {
+  id: string; name: string; role: Member["role"]; members: Member[]; bots: Bot[]; channels: Channel[];
+  runners: Runner[]; model: { name: string; real: boolean }; downloads: string[];
+};
+export type JobStatus = "proposed" | "queued" | "running" | "done" | "failed" | "stopped";
+export type Job = {
+  id: string; requested_by: string; runner_id: string | null; runner_name: string; agent: string; repo: string; task: string;
+  status: JobStatus; branch: string; summary: string; diffstat: string;
+};
+export type Message = {
+  id: string; channel_id: string; seq: number; rev: number; user_id: string | null; bot_id: string | null;
+  body: string; status: "working" | "done" | "error"; client_id: string | null; created_at: string; job?: Job;
+};
+export type JobEvent = { job_id: string; n: number; kind: string; text: string };
+
+export class Refused extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export async function call<T = void>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch("/api" + path, {
+      method,
+      headers: body === undefined ? {} : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Refused(0, "Crewhatch can't be reached. Check your connection and try again.");
+  }
+  const text = await res.text();
+  let data: { error?: string } = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    // An error page from something in between, such as a proxy.
+  }
+  if (!res.ok) throw new Refused(res.status, data.error ?? "Something went wrong. Try again.");
+  return data as T;
+}
+
+export const said = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Try again.");

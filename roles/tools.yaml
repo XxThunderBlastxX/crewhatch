@@ -1,0 +1,191 @@
+# Tool categories and the options offered for each.
+# works: true means Crewhatch can use the option today. Every other option can be
+# chosen now and is connected in the tools phase.
+- id: coding_agent
+  name: Coding agent
+  description: Writes and changes code on your own computer
+  options:
+    - { id: claude-code, name: Claude Code, works: true }
+    - { id: codex, name: Codex, works: true }
+    - { id: gemini-cli, name: Gemini CLI }
+    - { id: cursor, name: Cursor }
+    - { id: opencode, name: OpenCode }
+- id: code_host
+  name: Code host
+  description: Where your code and pull requests live
+  options:
+    - { id: github, name: GitHub }
+    - { id: gitlab, name: GitLab }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: issues
+  name: Issues
+  description: Your list of work
+  options:
+    - { id: github-issues, name: GitHub Issues }
+    - { id: linear, name: Linear }
+    - { id: jira, name: Jira }
+    - { id: clickup, name: ClickUp }
+    - { id: trello, name: Trello }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: documents
+  name: Documents
+  description: Where plans and notes are kept
+  options:
+    - { id: team-files, name: Built-in team files }
+    - { id: notion, name: Notion }
+    - { id: google-drive, name: Google Drive and Docs }
+    - { id: confluence, name: Confluence }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: hosting
+  name: Hosting
+  description: Where your app runs
+  options:
+    - { id: vercel, name: Vercel }
+    - { id: netlify, name: Netlify }
+    - { id: cloudflare, name: Cloudflare }
+    - { id: railway, name: Railway }
+    - { id: render, name: Render }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: database
+  name: Database
+  description: Where your app keeps its data
+  options:
+    - { id: supabase, name: Supabase }
+    - { id: neon, name: Neon }
+    - { id: planetscale, name: PlanetScale }
+    - { id: clickhouse, name: ClickHouse }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: monitoring
+  name: Monitoring
+  description: Errors and uptime
+  options:
+    - { id: sentry, name: Sentry }
+    - { id: datadog, name: Datadog }
+    - { id: grafana, name: Grafana }
+    - { id: better-stack, name: Better Stack }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: browser_testing
+  name: Browser testing
+  description: Opens and checks your app in a browser
+  options:
+    - { id: playwright, name: Playwright }
+    - { id: chrome-devtools, name: Chrome DevTools }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: design
+  name: Design
+  description: Where screens are drawn
+  options:
+    - { id: figma, name: Figma }
+    - { id: penpot, name: Penpot }
+    - { id: canva, name: Canva }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: web_research
+  name: Web research
+  description: Searches and reads the web
+  options:
+    - { id: exa, name: Exa }
+    - { id: tavily, name: Tavily }
+    - { id: brave-search, name: Brave Search }
+    - { id: firecrawl, name: Firecrawl }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: product_analytics
+  name: Product analytics
+  description: What people do in your product
+  options:
+    - { id: posthog, name: PostHog }
+    - { id: mixpanel, name: Mixpanel }
+    - { id: amplitude, name: Amplitude }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: email_marketing
+  name: Email marketing
+  description: Newsletters and campaigns
+  options:
+    - { id: klaviyo, name: Klaviyo }
+    - { id: customer-io, name: Customer.io }
+    - { id: mailerlite, name: MailerLite }
+    - { id: beehiiv, name: beehiiv }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: website
+  name: Website
+  description: Your public site
+  options:
+    - { id: webflow, name: Webflow }
+    - { id: wordpress, name: WordPress }
+    - { id: sanity, name: Sanity }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: crm
+  name: CRM
+  description: Customers and deals
+  options:
+    - { id: spreadsheet, name: Built-in spreadsheet }
+    - { id: hubspot, name: HubSpot }
+    - { id: attio, name: Attio }
+    - { id: pipedrive, name: Pipedrive }
+    - { id: zoho-crm, name: Zoho CRM }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: prospecting
+  name: Prospecting
+  description: Finds companies and people
+  options:
+    - { id: apollo, name: Apollo }
+    - { id: lusha, name: Lusha }
+    - { id: zoominfo, name: ZoomInfo }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: team_email
+  name: Team email
+  description: The mail your team sends
+  options:
+    - { id: gmail, name: Gmail }
+    - { id: microsoft-365, name: Microsoft 365 }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: calendar
+  name: Calendar
+  description: Meetings and free time
+  options:
+    - { id: google-calendar, name: Google Calendar }
+    - { id: calendly, name: Calendly }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: meeting_notes
+  name: Meeting notes
+  description: What was said in meetings
+  options:
+    - { id: granola, name: Granola }
+    - { id: fireflies, name: Fireflies }
+    - { id: otter, name: Otter }
+    - { id: fathom, name: Fathom }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: hr_records
+  name: HR records
+  description: People, roles and time off
+  options:
+    - { id: excel, name: Built-in Excel files }
+    - { id: google-sheets, name: Google Sheets }
+    - { id: bamboohr, name: BambooHR }
+    - { id: zoho-people, name: Zoho People }
+    - { id: deel, name: Deel }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: hiring
+  name: Hiring
+  description: Openings and candidates
+  options:
+    - { id: spreadsheet, name: Built-in spreadsheet }
+    - { id: ashby, name: Ashby }
+    - { id: greenhouse, name: Greenhouse }
+    - { id: workable, name: Workable }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: payroll
+  name: Payroll
+  description: Pay runs, read only
+  options:
+    - { id: gusto, name: Gusto }
+    - { id: deel, name: Deel }
+    - { id: zoho-payroll, name: Zoho Payroll }
+    - { id: custom-mcp, name: Something else (your own MCP server) }
+- id: contracts
+  name: Contracts
+  description: Agreements and signatures
+  options:
+    - { id: team-files, name: Built-in team files }
+    - { id: docusign, name: Docusign }
+    - { id: pandadoc, name: PandaDoc }
+    - { id: custom-mcp, name: Something else (your own MCP server) }

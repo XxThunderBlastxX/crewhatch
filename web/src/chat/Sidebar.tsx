@@ -1,0 +1,100 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Hash, Laptop, LogOut, Plus, UserPlus } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { call, type Channel } from "../api";
+import { Egg, Face } from "../ui";
+import { useTeam } from "./context";
+import { AddBot, Computers, Invite, NewChannel } from "./dialogs";
+
+function Section({ title, add, children }: { title: string; add?: { label: string; go: () => void }; children: ReactNode }) {
+  return (
+    <section className="mt-5" aria-label={title}>
+      <div className="flex items-center justify-between pl-2 pr-1">
+        <h2 className="text-sm font-semibold text-soft">{title}</h2>
+        {add && <button type="button" onClick={add.go} aria-label={add.label} title={add.label} className="rounded-md p-1 text-soft hover:bg-line hover:text-ink"><Plus size={16} /></button>}
+      </div>
+      <ul className="mt-1 space-y-px">{children}</ul>
+    </section>
+  );
+}
+
+function Row({ active, unread, onClick, icon, name, end }: { active: boolean; unread?: boolean; onClick: () => void; icon: ReactNode; name: string; end?: ReactNode }) {
+  return (
+    <li>
+      <button
+        type="button" onClick={onClick} aria-current={active ? "page" : undefined}
+        className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left ${active ? "bg-leaf-wash font-semibold" : "hover:bg-line"} ${unread ? "font-bold" : ""}`}
+      >
+        <span className="grid w-6 shrink-0 place-items-center">{icon}</span>
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+        {unread && <span className="size-2 rounded-full bg-leaf"><span className="sr-only">unread</span></span>}
+        {end}
+      </button>
+    </li>
+  );
+}
+
+export function Sidebar({ current, open, onClose, onOpen }: { current: string; open: boolean; onClose: () => void; onOpen: (channel: string) => void }) {
+  const { w, me, role, admin, other } = useTeam();
+  const qc = useQueryClient();
+  const [dialog, setDialog] = useState<"channel" | "bot" | "invite" | "computers" | null>(null);
+  const dm = useMutation({
+    mutationFn: (to: { bot_id?: string; user_id?: string }) => call<Channel>("POST", `/workspaces/${w.id}/dms`, to),
+    onSuccess: async (c) => {
+      await qc.invalidateQueries({ queryKey: ["workspace", w.id] });
+      onOpen(c.id);
+      onClose();
+    },
+  });
+  const out = useMutation({ mutationFn: () => call("POST", "/auth/logout"), onSuccess: () => { qc.clear(); location.assign("/sign-in"); } });
+  const dms = w.channels.filter((c) => c.kind === "dm");
+  const withBot = (id: string) => dms.find((c) => c.bot_ids.includes(id));
+  const withPerson = (id: string) => dms.find((c) => !c.bot_ids.length && other(c).person?.id === id);
+  const unread = (c?: Channel) => !!c && c.id !== current && c.top_seq > c.read_seq;
+  const online = w.runners.some((r) => r.online);
+  return (
+    <>
+      {open && <div className="fixed inset-0 z-20 bg-black/40 md:hidden" onClick={onClose} />}
+      <nav aria-label="Team" className={`fixed inset-y-0 left-0 z-30 flex w-72 shrink-0 flex-col border-r bg-nest transition-transform md:static md:w-64 md:translate-x-0 ${open ? "" : "invisible -translate-x-full md:visible"}`}>
+        <div className="flex items-center gap-2.5 px-4 pb-1 pt-4">
+          <Egg color="amber" size={34} />
+          <h1 className="min-w-0 truncate font-display text-lg font-bold">{w.name}</h1>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+          <Section title="Channels" add={{ label: "New channel", go: () => setDialog("channel") }}>
+            {w.channels.filter((c) => c.kind === "channel").map((c) => (
+              <Row key={c.id} active={c.id === current} unread={unread(c)} onClick={() => { onOpen(c.id); onClose(); }} icon={<Hash size={17} />} name={c.name} />
+            ))}
+          </Section>
+          <Section title="AI teammates" add={admin ? { label: "Add an AI teammate", go: () => setDialog("bot") } : undefined}>
+            {w.bots.map((b) => {
+              const c = withBot(b.id);
+              return <Row key={b.id} active={c?.id === current} unread={unread(c)} onClick={() => dm.mutate({ bot_id: b.id })} icon={<Egg color={role(b)?.color ?? ""} size={26} />} name={b.name} />;
+            })}
+          </Section>
+          <Section title="People" add={admin ? { label: "Invite people", go: () => setDialog("invite") } : undefined}>
+            {w.members.map((m) => {
+              const c = withPerson(m.id);
+              const icon = <span className="relative"><Face name={m.name} size={24} />{m.online && <span className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border-2 border-nest bg-leaf"><span className="sr-only">online</span></span>}</span>;
+              return m.id === me.id
+                ? <li key={m.id} className="flex items-center gap-2.5 px-2 py-1.5"><span className="grid w-6 place-items-center">{icon}</span><span className="truncate">{m.name}</span><span className="text-sm text-soft">you</span></li>
+                : <Row key={m.id} active={c?.id === current} unread={unread(c)} onClick={() => dm.mutate({ user_id: m.id })} icon={icon} name={m.name} />;
+            })}
+          </Section>
+        </div>
+        <div className="border-t p-2">
+          <button type="button" onClick={() => setDialog("computers")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line">
+            <Laptop size={18} className={online ? "text-leaf" : "text-soft"} />
+            {w.runners.length ? (online ? "Your computer is connected" : "Your computer is offline") : "Connect a computer"}
+          </button>
+          {admin && <button type="button" onClick={() => setDialog("invite")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><UserPlus size={18} className="text-soft" />Invite people</button>}
+          <button type="button" onClick={() => out.mutate()} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><LogOut size={18} className="text-soft" />Sign out</button>
+        </div>
+      </nav>
+      {dialog === "channel" && <NewChannel onClose={() => setDialog(null)} onMade={onOpen} />}
+      {dialog === "bot" && <AddBot onClose={() => setDialog(null)} />}
+      {dialog === "invite" && <Invite onClose={() => setDialog(null)} />}
+      {dialog === "computers" && <Computers onClose={() => setDialog(null)} />}
+    </>
+  );
+}

@@ -1,0 +1,177 @@
+// Package chat stores messages and tells the right people about them.
+package chat
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/crewhatch/crewhatch/internal/db"
+	"github.com/crewhatch/crewhatch/internal/hub"
+)
+
+// Message is a message as browsers see it.
+type Message struct {
+	db.Message
+	Job *Job `json:"job,omitempty"`
+}
+
+// Job is the coding job a message carries.
+type Job struct {
+	db.Job
+	RunnerName string `json:"runner_name"`
+}
+
+type Service struct {
+	Pool  *pgxpool.Pool
+	Q     *db.Queries
+	Hub   *hub.Hub
+	locks sync.Map // channel id to *sync.Mutex
+}
+
+func New(pool *pgxpool.Pool, h *hub.Hub) *Service {
+	return &Service{Pool: pool, Q: db.New(pool), Hub: h}
+}
+
+// inChannel runs fn in a transaction with the next change number, then publishes
+// the message fn returns. The lock keeps events in the same order as their
+// numbers, so a client that has seen number 7 has also been sent 6.
+func (s *Service) inChannel(ctx context.Context, channel uuid.UUID, fn func(tx pgx.Tx, q *db.Queries, rev int64) (*db.Message, error)) (*Message, error) {
+	l, _ := s.locks.LoadOrStore(channel, &sync.Mutex{})
+	mu := l.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	var m *db.Message
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		q := s.Q.WithTx(tx)
+		rev, err := q.BumpChannel(ctx, channel)
+		if err != nil {
+			return err
+		}
+		m, err = fn(tx, q, rev)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	views, err := s.Views(ctx, []db.Message{*m})
+	if err != nil {
+		return nil, err
+	}
+	s.Publish(ctx, channel, "message", views[0])
+	return &views[0], nil
+}
+
+type Draft struct {
+	Channel  uuid.UUID
+	User     *uuid.UUID
+	Bot      *uuid.UUID
+	Body     string
+	Status   string
+	ClientID *string
+	// With runs in the same transaction, so a message and the work it starts
+	// are saved together or not at all.
+	With func(tx pgx.Tx, q *db.Queries, m db.Message) error
+}
+
+func (s *Service) Post(ctx context.Context, d Draft) (*Message, error) {
+	if d.Status == "" {
+		d.Status = "done"
+	}
+	return s.inChannel(ctx, d.Channel, func(tx pgx.Tx, q *db.Queries, rev int64) (*db.Message, error) {
+		m, err := q.InsertMessage(ctx, db.InsertMessageParams{
+			ChannelID: d.Channel, Rev: rev, UserID: d.User, BotID: d.Bot, Body: d.Body, Status: d.Status, ClientID: d.ClientID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if d.With != nil {
+			if err := d.With(tx, q, m); err != nil {
+				return nil, err
+			}
+		}
+		return &m, nil
+	})
+}
+
+func (s *Service) Update(ctx context.Context, channel, id uuid.UUID, body, status string) (*Message, error) {
+	return s.inChannel(ctx, channel, func(_ pgx.Tx, q *db.Queries, rev int64) (*db.Message, error) {
+		m, err := q.UpdateMessage(ctx, db.UpdateMessageParams{ID: id, Body: body, Status: status, Rev: rev})
+		return &m, err
+	})
+}
+
+// Views adds the coding job to the messages that carry one.
+func (s *Service) Views(ctx context.Context, list []db.Message) ([]Message, error) {
+	out := make([]Message, len(list))
+	var ids []uuid.UUID
+	at := map[uuid.UUID]int{}
+	for i, m := range list {
+		out[i].Message = m
+		if m.BotID != nil {
+			ids = append(ids, m.ID)
+			at[m.ID] = i
+		}
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	jobs, err := s.Q.ListJobsForMessages(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, j := range jobs {
+		v := &Job{Job: j}
+		if j.RunnerID != nil {
+			if r, err := s.Q.GetRunner(ctx, *j.RunnerID); err == nil {
+				v.RunnerName = r.Name
+			}
+		}
+		out[at[j.MessageID]].Job = v
+	}
+	return out, nil
+}
+
+// Publish sends an event to everyone who may see the channel.
+func (s *Service) Publish(ctx context.Context, channel uuid.UUID, kind string, data any) {
+	c, users, err := s.audience(ctx, channel)
+	if err != nil {
+		return
+	}
+	s.Hub.Publish(c.WorkspaceID, users, hub.Event{Type: kind, Data: data})
+}
+
+func (s *Service) audience(ctx context.Context, channel uuid.UUID) (*db.Channel, []uuid.UUID, error) {
+	c, err := s.Q.GetChannel(ctx, channel)
+	if err != nil {
+		return nil, nil, err
+	}
+	if c.Kind == "channel" {
+		return &c, nil, nil
+	}
+	users, err := s.Q.ListChannelUsers(ctx, channel)
+	if err != nil {
+		return nil, nil, err
+	}
+	if users == nil { // nil would mean everyone
+		users = []uuid.UUID{}
+	}
+	return &c, users, nil
+}
+
+// ErrNotFound covers both "doesn't exist" and "not yours to see", so an answer
+// never confirms that a private channel exists.
+var ErrNotFound = errors.New("not found")
+
+// Visible returns the channel if this person may see it.
+func (s *Service) Visible(ctx context.Context, user, channel uuid.UUID) (*db.Channel, error) {
+	c, err := s.Q.GetVisibleChannel(ctx, db.GetVisibleChannelParams{UserID: user, ChannelID: channel})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &c, err
+}

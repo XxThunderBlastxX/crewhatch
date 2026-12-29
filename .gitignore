@@ -1,0 +1,8 @@
+/bin/
+/runners/
+/web/node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+.env
+*.log
+.DS_Store

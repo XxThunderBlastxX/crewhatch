@@ -16,10 +16,15 @@ import (
 	"github.com/crewhatch/crewhatch/internal/jobs"
 	"github.com/crewhatch/crewhatch/internal/model"
 	"github.com/crewhatch/crewhatch/internal/roles"
+	"github.com/crewhatch/crewhatch/internal/tools"
 )
 
 // New puts the server together. Call close when it is done.
 func New(ctx context.Context, cfg *config.Config, roleFiles, web fs.FS, m model.Model) (s *Server, stop func(), err error) {
+	box, err := tools.NewBox(cfg.Secret)
+	if err != nil {
+		return nil, nil, err
+	}
 	cat, err := roles.Load(roleFiles)
 	if err != nil {
 		return nil, nil, err
@@ -35,7 +40,11 @@ func New(ctx context.Context, cfg *config.Config, roleFiles, web fs.FS, m model.
 	h := hub.New()
 	c := chat.New(pool, h)
 	j := jobs.New(c)
-	e, err := bots.New(c, j, cat, m)
+	t := tools.New(c, cat, box, cfg.LocalTools)
+	e, err := bots.New(c, j, t, cat, m)
+	if err == nil {
+		err = t.CloseInterrupted(ctx)
+	}
 	if err == nil {
 		err = e.Run(ctx)
 	}
@@ -58,7 +67,7 @@ func New(ctx context.Context, cfg *config.Config, roleFiles, web fs.FS, m model.
 			}
 		}
 	}()
-	s = &Server{Config: cfg, Q: c.Q, Chat: c, Hub: h, Bots: e, Jobs: j, Catalog: cat, Model: m, Web: web}
+	s = &Server{Config: cfg, Q: c.Q, Chat: c, Hub: h, Bots: e, Jobs: j, Tools: t, Catalog: cat, Model: m, Web: web}
 	return s, func() {
 		cancel()
 		wait, done := context.WithTimeout(context.Background(), 10*time.Second)

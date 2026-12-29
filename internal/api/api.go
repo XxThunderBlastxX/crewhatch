@@ -27,6 +27,7 @@ import (
 	"github.com/crewhatch/crewhatch/internal/jobs"
 	"github.com/crewhatch/crewhatch/internal/model"
 	"github.com/crewhatch/crewhatch/internal/roles"
+	"github.com/crewhatch/crewhatch/internal/tools"
 )
 
 type Server struct {
@@ -36,6 +37,7 @@ type Server struct {
 	Hub     *hub.Hub
 	Bots    *bots.Engine
 	Jobs    *jobs.Service
+	Tools   *tools.Service
 	Catalog *roles.Catalog
 	Model   model.Model
 	Web     fs.FS // the built web app, or nil
@@ -43,12 +45,14 @@ type Server struct {
 	perAddress *auth.Limiter
 	perAccount *auth.Limiter
 	perWriter  *auth.Limiter
+	perConnect *auth.Limiter
 }
 
 func (s *Server) Handler() http.Handler {
 	s.perAddress = auth.NewLimiter(30, 10*time.Minute)
 	s.perAccount = auth.NewLimiter(10, 10*time.Minute)
 	s.perWriter = auth.NewLimiter(60, time.Minute)
+	s.perConnect = auth.NewLimiter(20, 10*time.Minute)
 
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
@@ -72,7 +76,11 @@ func (s *Server) Handler() http.Handler {
 	})
 
 	a := r.Group("/api", func(c *gin.Context) {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
+		most := int64(256 << 10)
+		if c.FullPath() == workbookPath && c.Request.Method == "PUT" {
+			most = tools.MaxWorkbook
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, most)
 		c.Header("Cache-Control", "no-store")
 	})
 	a.POST("/auth/signup", s.signup)
@@ -102,6 +110,16 @@ func (s *Server) Handler() http.Handler {
 	admin.DELETE("/members/:user", s.removeMember)
 	admin.POST("/bots", s.addBot)
 	admin.PUT("/bots/:bot/tools/:category", s.chooseTool)
+	admin.GET("/bots/:bot/tools/:category", s.showTool)
+	admin.PUT("/bots/:bot/tools/:category/rules", s.setToolRules)
+	admin.GET("/connections", s.listConnections)
+	admin.POST("/connections", s.connect)
+	admin.POST("/connections/:connection/check", s.checkConnection)
+	admin.DELETE("/connections/:connection", s.removeConnection)
+	admin.GET("/workbooks/:category", s.downloadWorkbook)
+	admin.PUT("/workbooks/:category", s.uploadWorkbook)
+	admin.POST("/workbooks/:category/undo", s.undoWorkbook)
+	admin.GET("/activity", s.activity)
 
 	ch := u.Group("/channels/:channel", s.needChannel)
 	ch.GET("/messages", s.listMessages)
@@ -114,11 +132,16 @@ func (s *Server) Handler() http.Handler {
 	j.POST("/start", s.approveJob)
 	j.POST("/stop", s.stopJob)
 
+	u.POST("/actions/:action/approve", s.decideAction(true))
+	u.POST("/actions/:action/decline", s.decideAction(false))
+
 	r.GET("/downloads/:file", s.download)
 	r.NoRoute(s.static)
 	// Refuses changes sent from other websites, on top of the SameSite cookie.
 	return http.NewCrossOriginProtection().Handler(r)
 }
+
+const workbookPath = "/api/workspaces/:workspace/workbooks/:category"
 
 // runners lists the runner programs this server can hand out.
 func (s *Server) runners() []string {
@@ -185,8 +208,11 @@ func (s *Server) static(c *gin.Context) {
 // fail answers with words for the person and keeps the cause for the log.
 func fail(c *gin.Context, err error) {
 	var m *jobs.Mistake
+	var t *tools.Mistake
 	var big *http.MaxBytesError
 	switch {
+	case errors.As(err, &t):
+		c.AbortWithStatusJSON(400, gin.H{"error": t.Message})
 	case errors.As(err, &m):
 		c.AbortWithStatusJSON(400, gin.H{"error": m.Message})
 	case errors.As(err, &big):

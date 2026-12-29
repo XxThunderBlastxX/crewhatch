@@ -23,6 +23,7 @@ type Tool struct {
 	Description string
 	Properties  map[string]any
 	Required    []string
+	Extra       map[string]any // the rest of the input's JSON schema
 }
 
 type Request struct {
@@ -61,8 +62,10 @@ func ForPeople(err error) string {
 	return "Something went wrong while I was answering. Try again, or ask an admin to check the server log."
 }
 
-// A model may use tools this many times in one reply.
-const maxRounds = 4
+// A model may go back and forth with tools this many times in one reply.
+const maxRounds = 12
+
+const tooMany = "(I stopped here, because I had used my tools too many times in one reply. Tell me to go on if you want more.)"
 
 func New(c *config.Config) Model {
 	switch c.Provider {

@@ -112,7 +112,10 @@ export function useLive(workspace: string) {
           qc.setQueryData<Workspace>(["workspace", workspace], (w) => w && {
             ...w, members: w.members.map((m) => (m.id === data.user_id ? { ...m, online: data.online } : m)),
           });
-        else if (type === "workspace" || type === "runners") qc.invalidateQueries({ queryKey: ["workspace", workspace] });
+        else if (type === "workspace" || type === "runners") {
+          qc.invalidateQueries({ queryKey: ["workspace", workspace] });
+          qc.invalidateQueries({ queryKey: ["tool"] });
+        }
       };
       ws.onclose = () => {
         if (closed) return;

@@ -44,7 +44,7 @@ func (c *claude) Reply(ctx context.Context, r Request) (string, error) {
 	for _, t := range r.Tools {
 		params.Tools = append(params.Tools, anthropic.ToolUnionParam{OfTool: &anthropic.ToolParam{
 			Name: t.Name, Description: anthropic.String(t.Description),
-			InputSchema: anthropic.ToolInputSchemaParam{Properties: t.Properties, Required: t.Required},
+			InputSchema: anthropic.ToolInputSchemaParam{Properties: t.Properties, Required: t.Required, ExtraFields: t.Extra},
 		}})
 	}
 	said := ""
@@ -76,7 +76,7 @@ func (c *claude) Reply(ctx context.Context, r Request) (string, error) {
 		}
 		params.Messages = append(params.Messages, anthropic.NewUserMessage(results...))
 	}
-	return said, nil
+	return join(said, tooMany), nil
 }
 
 func (c *claude) stream(ctx context.Context, params anthropic.MessageNewParams, onText func(string)) (*anthropic.Message, string, error) {

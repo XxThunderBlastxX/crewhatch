@@ -2,7 +2,7 @@
 
 A team chat where some of your teammates are AI. Name your team, pick who you need (CTO, Engineer, Marketer and more), then tag them in channels or message them privately. The Engineer works with the coding agent already on your own computer.
 
-This is phase 1 of the build plan: the hard parts, working end to end as a web app.
+Phases 1 and 3 of the build plan are in: the web app with coding jobs, and teammates that use real tools.
 
 ## Start it
 
@@ -47,6 +47,22 @@ Press **Connect a computer** in the app and follow the three commands it shows. 
 - Claude Code may read and edit files, and run a few read-only commands. To let it run your tests, allow that command when you add the repository: `crewhatch-runner repo add ~/code/shop --allow "Bash(npm test:*)"`.
 - A coding agent can still read files that you can read. Don't add repositories whose contents you don't trust.
 
+## Give teammates their tools
+
+Message a teammate, then press **Set up tools**. An owner or admin picks one tool for each category.
+
+- **Built-in Excel file** needs no other account. HR records, CRM and hiring each start with a ready-made file. You can download it, use your own instead, or undo the last change.
+- **Anything with an MCP address** connects with that address and a key, including your own software. Set `CREWHATCH_SECRET` first, so keys can be stored encrypted. Tools that only allow signing in through a browser window (OAuth) can't be connected yet.
+
+What a teammate may do is decided for each action: it goes ahead, asks first, or is off. Reading starts as "goes ahead" and changing starts as "asks first". The tool itself says which is which, so look through the list when you connect one.
+
+- When an action asks first, a card shows exactly what would happen. The person who asked, or an admin who can see that chat, approves it within a day.
+- HR records, hiring, payroll and contracts are private. Until an admin shares one, only owners and admins can use it, and only in a private chat with the teammate.
+- **Tool activity** in the sidebar shows admins every use. For other people's private chats it only says which tool was used.
+- Tool servers inside a private network are refused unless you list them in `CREWHATCH_LOCAL_TOOLS`.
+
+To try connecting a tool without an account, run `go run ./e2e/fake-hr`, start the server with `CREWHATCH_LOCAL_TOOLS=127.0.0.1:4020`, and connect `http://127.0.0.1:4020/mcp` with the key `demo-key`.
+
 ## What works, and what comes later
 
 | Works now | Comes later |
@@ -54,7 +70,7 @@ Press **Connect a computer** in the app and follow the three commands it shows. 
 | Accounts, teams, invite links, owner, admin and member | Guests, Google sign-in, password reset |
 | Seven AI teammates with 22 skills | The other 25 roles, editing roles in the app |
 | Channels, tags, private chats, unread marks, live updates | Threads, files, search, private channels, notifications |
-| Choosing a tool for each category | Signing in to those tools, custom MCP servers, approvals |
+| Built-in Excel files, tools with an MCP address, approvals, activity log | Browser sign-in (OAuth) for tools, personal connections, built-in team files, deleting Excel rows |
 | Coding jobs with Claude Code and Codex | Pull requests, other agents, a shared runner |
 | | Bots asking each other, budgets, team memory |
 | | The GPUI desktop app |
@@ -67,6 +83,8 @@ Press **Connect a computer** in the app and follow the three commands it shows. 
 | `CREWHATCH_URL` | Where people open the app. Default `http://localhost:8080`. |
 | `CREWHATCH_ADDR` | Where the server listens. Default `127.0.0.1:8080`. |
 | `CREWHATCH_SIGNUP` | `open` or `invite`. |
+| `CREWHATCH_SECRET` | Encrypts the keys of connected tools. At least 32 characters. |
+| `CREWHATCH_LOCAL_TOOLS` | Tool servers allowed inside your private network, as `host:port` with commas between. |
 | `CREWHATCH_MODEL` | The model's exact name. Required with a provider. |
 | `CREWHATCH_PROVIDER` | `anthropic`, `openai` or `standin`. Chosen from the keys if empty. |
 | `ANTHROPIC_API_KEY` | For Anthropic. |
@@ -82,13 +100,14 @@ cmd/crewhatch-runner   the program on each person's computer
 internal/api           HTTP, live updates and permission checks
 internal/chat          messages, and who may see them
 internal/bots          what a bot knows, and when it answers
+internal/tools         the one way bots reach tools: rules, keys, approvals, Excel, MCP
 internal/jobs          coding jobs, server side
 internal/runner        coding jobs, on the person's computer
 internal/model         Anthropic, OpenAI format, and the stand-in
 internal/db            schema and queries. Run `sqlc generate` after changing them.
 roles/                 one folder per AI teammate: role.yaml and its skills
 web/                   the web app
-e2e/                   a pretend model for testing without a key
+e2e/                   a pretend model and a pretend HR tool, for testing without accounts
 ```
 
 To add a teammate, copy a folder in `roles/` and edit it. The server checks every role when it starts and names any mistake.

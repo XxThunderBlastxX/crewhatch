@@ -17,7 +17,8 @@ import (
 // Message is a message as browsers see it.
 type Message struct {
 	db.Message
-	Job *Job `json:"job,omitempty"`
+	Job    *Job         `json:"job,omitempty"`
+	Action *db.ToolCall `json:"action,omitempty"`
 }
 
 // Job is the coding job a message carries.
@@ -105,7 +106,7 @@ func (s *Service) Update(ctx context.Context, channel, id uuid.UUID, body, statu
 	})
 }
 
-// Views adds the coding job to the messages that carry one.
+// Views adds the coding job or tool action to the messages that carry one.
 func (s *Service) Views(ctx context.Context, list []db.Message) ([]Message, error) {
 	out := make([]Message, len(list))
 	var ids []uuid.UUID
@@ -132,6 +133,13 @@ func (s *Service) Views(ctx context.Context, list []db.Message) ([]Message, erro
 			}
 		}
 		out[at[j.MessageID]].Job = v
+	}
+	actions, err := s.Q.ListToolCallsForMessages(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, a := range actions {
+		out[at[*a.MessageID]].Action = &actions[i]
 	}
 	return out, nil
 }

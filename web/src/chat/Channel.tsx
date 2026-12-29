@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { call, said, type Channel, type Message, type Workspace } from "../api";
 import { discard, merge, send, usePartial, usePending, type Page, type Pending } from "../live";
 import { Button, Egg, Face, Problem, Waiting } from "../ui";
+import { ActionCard } from "./ActionCard";
 import { Composer } from "./Composer";
 import { JobCard } from "./JobCard";
 import { JobDialog } from "./JobDialog";
@@ -40,6 +41,7 @@ export function ChannelView({ channel, onMenu }: { channel: Channel; onMenu: () 
 
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const lastTop = useRef(0);
   const [away, setAway] = useState(false);
   const down = useCallback(() => { box.current?.scrollTo({ top: box.current.scrollHeight }); }, []);
   // Follows new text while you're at the bottom, and never pulls you down
@@ -76,7 +78,7 @@ export function ChannelView({ channel, onMenu }: { channel: Channel; onMenu: () 
           <h2 className="truncate font-display text-lg font-bold leading-tight">{title}</h2>
           <p className="truncate text-sm text-soft">{dm ? <span className="inline-flex items-center gap-1"><Lock size={12} />{dm.bot ? "Private between you and this bot" : "Private between the two of you"}</span> : channel.topic}</p>
         </div>
-        {dm?.bot && <Button onClick={() => setDialog("bot")}>{dm.bot.state === "ready" ? "Skills and tools" : "Set up tools"}</Button>}
+        {dm?.bot && <Button onClick={() => setDialog("bot")}>{{ ready: "Skills and tools", needs_setup: "Set up tools", limited: "Fix tools" }[dm.bot.state]}</Button>}
       </header>
       {!w.model.real && <p className="border-b bg-leaf-wash px-3 py-2 text-sm sm:px-5">No AI model is connected to this server, so teammates give a fixed reply. Coding jobs still work.</p>}
 
@@ -85,7 +87,11 @@ export function ChannelView({ channel, onMenu }: { channel: Channel; onMenu: () 
           ref={box} tabIndex={0} role="log" aria-label={`Messages in ${title}`} className="h-full overflow-y-auto overscroll-contain"
           onScroll={(e) => {
             const el = e.currentTarget;
-            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+            // A tall message can arrive between a scroll and its event, so only
+            // moving up counts as leaving the bottom.
+            if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) stick.current = true;
+            else if (el.scrollTop < lastTop.current) stick.current = false;
+            lastTop.current = el.scrollTop;
             setAway(!stick.current);
           }}
         >
@@ -132,7 +138,7 @@ function Row({ m, before }: { m: Message; before?: Message }) {
   const at = new Date(m.created_at);
   const newDay = !before || new Date(before.created_at).toDateString() !== at.toDateString();
   // Two bots may both have no owner left, so compare both ids.
-  const follows = !newDay && before && before.user_id === m.user_id && before.bot_id === m.bot_id && !m.job && +at - +new Date(before.created_at) < 5 * 60_000;
+  const follows = !newDay && before && before.user_id === m.user_id && before.bot_id === m.bot_id && !m.job && !m.action && +at - +new Date(before.created_at) < 5 * 60_000;
   const b = bot(m.bot_id);
   const name = b?.name ?? person(m.user_id)?.name ?? "Someone who left";
   return (
@@ -147,7 +153,7 @@ function Row({ m, before }: { m: Message; before?: Message }) {
               <time dateTime={m.created_at} title={at.toLocaleString()} className="text-sm text-soft">{clock.format(at)}</time>
             </p>
           )}
-          {m.job ? <JobCard job={m.job} /> : <Body m={m} />}
+          {m.job ? <JobCard job={m.job} /> : m.action ? <ActionCard action={m.action} /> : <Body m={m} />}
         </div>
       </div>
     </>

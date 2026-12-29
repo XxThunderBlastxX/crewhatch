@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Hash, Laptop, LogOut, Plus, UserPlus } from "lucide-react";
+import { Hash, Laptop, ListChecks, LogOut, Plus, UserPlus } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { call, type Channel } from "../api";
 import { Egg, Face } from "../ui";
 import { useTeam } from "./context";
+import { ActivityLog } from "./ActivityLog";
 import { AddBot, Computers, Invite, NewChannel } from "./dialogs";
 
 function Section({ title, add, children }: { title: string; add?: { label: string; go: () => void }; children: ReactNode }) {
@@ -37,7 +38,7 @@ function Row({ active, unread, onClick, icon, name, end }: { active: boolean; un
 export function Sidebar({ current, open, onClose, onOpen }: { current: string; open: boolean; onClose: () => void; onOpen: (channel: string) => void }) {
   const { w, me, role, admin, other } = useTeam();
   const qc = useQueryClient();
-  const [dialog, setDialog] = useState<"channel" | "bot" | "invite" | "computers" | null>(null);
+  const [dialog, setDialog] = useState<"channel" | "bot" | "invite" | "computers" | "activity" | null>(null);
   const dm = useMutation({
     mutationFn: (to: { bot_id?: string; user_id?: string }) => call<Channel>("POST", `/workspaces/${w.id}/dms`, to),
     onSuccess: async (c) => {
@@ -88,12 +89,14 @@ export function Sidebar({ current, open, onClose, onOpen }: { current: string; o
             {w.runners.length ? (online ? "Your computer is connected" : "Your computer is offline") : "Connect a computer"}
           </button>
           {admin && <button type="button" onClick={() => setDialog("invite")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><UserPlus size={18} className="text-soft" />Invite people</button>}
+          {admin && <button type="button" onClick={() => setDialog("activity")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><ListChecks size={18} className="text-soft" />Tool activity</button>}
           <button type="button" onClick={() => out.mutate()} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><LogOut size={18} className="text-soft" />Sign out</button>
         </div>
       </nav>
       {dialog === "channel" && <NewChannel onClose={() => setDialog(null)} onMade={onOpen} />}
       {dialog === "bot" && <AddBot onClose={() => setDialog(null)} />}
       {dialog === "invite" && <Invite onClose={() => setDialog(null)} />}
+      {dialog === "activity" && <ActivityLog onClose={() => setDialog(null)} />}
       {dialog === "computers" && <Computers onClose={() => setDialog(null)} />}
     </>
   );

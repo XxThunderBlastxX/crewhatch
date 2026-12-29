@@ -420,9 +420,14 @@ func TestToolChoicesAndState(t *testing.T) {
 	a.do(400, "PUT", base+"hr_records", obj{"option_id": "nonsense"})
 	a.do(400, "PUT", base+"crm", obj{"option_id": "hubspot"}) // not HR's business
 	tool := bots()["hr"]["tools"].([]any)[0].(obj)
-	if tool["option"] != "excel" || tool["status"] != "chosen" || bots()["hr"]["state"] != "needs_setup" {
-		t.Fatalf("a tool that isn't connected yet must not count as ready: %v", bots()["hr"])
+	if tool["option"] != "excel" || tool["status"] != "connected" || bots()["hr"]["state"] != "ready" {
+		t.Fatalf("a built-in file needs nothing more: %v", bots()["hr"])
 	}
+	a.do(204, "PUT", base+"hr_records", obj{"option_id": "bamboohr"})
+	if b := bots()["hr"]; b["state"] != "needs_setup" || b["tools"].([]any)[0].(obj)["status"] != "chosen" {
+		t.Fatalf("a tool that isn't connected yet must not count as ready: %v", b)
+	}
+	a.do(400, "PUT", base+"contracts", obj{"option_id": "team-files"}) // comes later
 	a.do(409, "POST", "/api/workspaces/"+ws+"/bots", obj{"role_id": "hr"})
 	a.do(201, "POST", "/api/workspaces/"+ws+"/bots", obj{"role_id": "sales"})
 }
@@ -557,7 +562,7 @@ func TestTwoPeopleWatchAnEngineerJob(t *testing.T) {
 		t.Errorf("got %d saved events, want 3", n)
 	}
 	// The work is on its branch, and what Asha had open wasn't touched.
-	if got := sh(t, repo, "git log --format=%s "+branch+" | head -1; git status --porcelain; git rev-parse --abbrev-ref HEAD; git worktree list | wc -l"); got != "Fix the login page\n?? mine.txt\nmain\n1" {
+	if got := sh(t, repo, "git log --format=%s "+branch+" | head -1; git status --porcelain; git rev-parse --abbrev-ref HEAD; git worktree list | wc -l | tr -d ' '"); got != "Fix the login page\n?? mine.txt\nmain\n1" {
 		t.Fatalf("unexpected repository:\n%s", got)
 	}
 }

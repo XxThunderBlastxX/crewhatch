@@ -4,6 +4,7 @@ import { useState } from "react";
 import { call, type Bot, type Channel } from "../api";
 import { RoleCard } from "../pages/NewTeam";
 import { Button, Dialog, Egg, Field, Problem } from "../ui";
+import { ToolRow } from "./ToolSetup";
 import { useTeam } from "./context";
 
 export function CopyBox({ text, label }: { text: string; label: string }) {
@@ -146,13 +147,8 @@ function download(files: string[]): string | undefined {
 }
 
 export function BotInfo({ bot, onClose }: { bot: Bot; onClose: () => void }) {
-  const { w, role, catalog, admin } = useTeam();
-  const qc = useQueryClient();
+  const { role, admin } = useTeam();
   const r = role(bot);
-  const choose = useMutation({
-    mutationFn: (v: { category: string; option: string }) => call("PUT", `/workspaces/${w.id}/bots/${bot.id}/tools/${v.category}`, { option_id: v.option }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["workspace", w.id] }),
-  });
   if (!r) return null;
   return (
     <Dialog title={bot.name} onClose={onClose} wide>
@@ -165,27 +161,8 @@ export function BotInfo({ bot, onClose }: { bot: Bot; onClose: () => void }) {
         {r.skills.map((s) => <li key={s.name} className="rounded-[10px] border p-3"><b className="first-letter:uppercase inline-block">{s.name.replaceAll("-", " ")}</b><p className="text-sm text-soft">{s.description}</p></li>)}
       </ul>
       <h3 className="mt-6 font-semibold">Tools</h3>
-      <p className="text-sm text-soft">Required tools are what this teammate needs for its full job. Choices are saved now, and signing in to them comes in the next phase of Crewhatch.</p>
-      <Problem>{choose.error?.message}</Problem>
-      <ul className="mt-2 divide-y rounded-xl border">
-        {bot.tools.map((t) => {
-          const c = catalog.categories.find((x) => x.id === t.category)!;
-          const status = { connected: "Connected", chosen: "Chosen, not connected yet", empty: t.required ? "Needed" : "Optional" }[t.status];
-          return (
-            <li key={t.category} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 p-3">
-              <div className="min-w-0"><b>{c.name}</b> <span className={`text-sm ${t.status === "connected" ? "text-leaf" : "text-soft"}`}>{status}</span><p className="text-sm text-soft">{c.description}</p></div>
-              {t.category === "coding_agent"
-                ? <span className="text-sm">{t.option ? c.options.find((o) => o.id === t.option)?.name : "Connect your computer in the sidebar"}</span>
-                : (
-                  <select aria-label={`${c.name} tool`} className="field w-auto max-w-full" disabled={!admin || choose.isPending} value={t.option} onChange={(e) => choose.mutate({ category: t.category, option: e.target.value })}>
-                    <option value="" disabled>Choose a tool</option>
-                    {c.options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-                  </select>
-                )}
-            </li>
-          );
-        })}
-      </ul>
+      <p className="text-sm text-soft">{admin ? "Connect the ones marked Needed and this teammate can do its full job." : "An owner or admin sets these up."}</p>
+      <ul className="mt-2 divide-y rounded-xl border">{bot.tools.map((t) => <ToolRow key={t.category} bot={bot} tool={t} />)}</ul>
       <h3 className="mt-6 font-semibold">Rules it follows</h3>
       <ul className="mt-2 list-disc space-y-1 pl-5">{r.rules.map((x) => <li key={x}>{x}</li>)}</ul>
     </Dialog>

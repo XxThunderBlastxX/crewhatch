@@ -48,5 +48,7 @@ SELECT * FROM bots WHERE id = $1;
 SELECT t.* FROM bot_tools t JOIN bots b ON b.id = t.bot_id WHERE b.workspace_id = $1;
 
 -- name: SetBotTool :exec
-INSERT INTO bot_tools (bot_id, category, option_id) VALUES ($1, $2, $3)
-ON CONFLICT (bot_id, category) DO UPDATE SET option_id = excluded.option_id, updated_at = now();
+-- A different tool starts with fresh rules, because the old ones named other actions.
+INSERT INTO bot_tools (bot_id, category, option_id, connection_id, rules) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (bot_id, category) DO UPDATE SET option_id = excluded.option_id, connection_id = excluded.connection_id,
+    rules = excluded.rules, shared = false, updated_at = now();

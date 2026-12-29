@@ -212,7 +212,7 @@ func (q *Queries) GetWorkspace(ctx context.Context, id uuid.UUID) (Workspace, er
 }
 
 const listBotTools = `-- name: ListBotTools :many
-SELECT t.bot_id, t.category, t.option_id, t.updated_at FROM bot_tools t JOIN bots b ON b.id = t.bot_id WHERE b.workspace_id = $1
+SELECT t.bot_id, t.category, t.option_id, t.updated_at, t.connection_id, t.rules, t.shared FROM bot_tools t JOIN bots b ON b.id = t.bot_id WHERE b.workspace_id = $1
 `
 
 func (q *Queries) ListBotTools(ctx context.Context, workspaceID uuid.UUID) ([]BotTool, error) {
@@ -229,6 +229,9 @@ func (q *Queries) ListBotTools(ctx context.Context, workspaceID uuid.UUID) ([]Bo
 			&i.Category,
 			&i.OptionID,
 			&i.UpdatedAt,
+			&i.ConnectionID,
+			&i.Rules,
+			&i.Shared,
 		); err != nil {
 			return nil, err
 		}
@@ -351,18 +354,28 @@ func (q *Queries) RemoveMember(ctx context.Context, arg RemoveMemberParams) (int
 }
 
 const setBotTool = `-- name: SetBotTool :exec
-INSERT INTO bot_tools (bot_id, category, option_id) VALUES ($1, $2, $3)
-ON CONFLICT (bot_id, category) DO UPDATE SET option_id = excluded.option_id, updated_at = now()
+INSERT INTO bot_tools (bot_id, category, option_id, connection_id, rules) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (bot_id, category) DO UPDATE SET option_id = excluded.option_id, connection_id = excluded.connection_id,
+    rules = excluded.rules, shared = false, updated_at = now()
 `
 
 type SetBotToolParams struct {
-	BotID    uuid.UUID `json:"bot_id"`
-	Category string    `json:"category"`
-	OptionID string    `json:"option_id"`
+	BotID        uuid.UUID  `json:"bot_id"`
+	Category     string     `json:"category"`
+	OptionID     string     `json:"option_id"`
+	ConnectionID *uuid.UUID `json:"connection_id"`
+	Rules        []byte     `json:"rules"`
 }
 
+// A different tool starts with fresh rules, because the old ones named other actions.
 func (q *Queries) SetBotTool(ctx context.Context, arg SetBotToolParams) error {
-	_, err := q.db.Exec(ctx, setBotTool, arg.BotID, arg.Category, arg.OptionID)
+	_, err := q.db.Exec(ctx, setBotTool,
+		arg.BotID,
+		arg.Category,
+		arg.OptionID,
+		arg.ConnectionID,
+		arg.Rules,
+	)
 	return err
 }
 

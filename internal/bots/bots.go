@@ -20,6 +20,7 @@ import (
 	"github.com/crewhatch/crewhatch/internal/jobs"
 	"github.com/crewhatch/crewhatch/internal/model"
 	"github.com/crewhatch/crewhatch/internal/roles"
+	"github.com/crewhatch/crewhatch/internal/tools"
 )
 
 const (
@@ -31,6 +32,7 @@ const (
 type Engine struct {
 	Chat    *chat.Service
 	Jobs    *jobs.Service
+	Tools   *tools.Service
 	Catalog *roles.Catalog
 	Model   model.Model
 	queue   *river.Client[pgx.Tx]
@@ -41,6 +43,9 @@ type Engine struct {
 type ReplyArgs struct {
 	Reply uuid.UUID `json:"reply"` // the bot's empty message, already in the chat
 	To    uuid.UUID `json:"to"`    // the message it answers
+	// For is set when the bot carries on after a person approved an action: it
+	// is who asked in the first place, and To is the action's card.
+	For *uuid.UUID `json:"for,omitempty"`
 }
 
 func (ReplyArgs) Kind() string { return "bot_reply" }
@@ -60,10 +65,35 @@ func (w *worker) Work(ctx context.Context, job *river.Job[ReplyArgs]) error {
 	return err
 }
 
-func New(c *chat.Service, j *jobs.Service, cat *roles.Catalog, m model.Model) (*Engine, error) {
-	e := &Engine{Chat: c, Jobs: j, Catalog: cat, Model: m}
+// ActionArgs is an approved action waiting to run.
+type ActionArgs struct {
+	Call uuid.UUID `json:"call"`
+}
+
+func (ActionArgs) Kind() string { return "tool_action" }
+
+type actionWorker struct {
+	river.WorkerDefaults[ActionArgs]
+	e *Engine
+}
+
+func (w *actionWorker) Timeout(*river.Job[ActionArgs]) time.Duration { return 2 * time.Minute }
+
+func (w *actionWorker) Work(ctx context.Context, job *river.Job[ActionArgs]) error {
+	return w.e.Tools.RunApproved(ctx, job.Args.Call)
+}
+
+func New(c *chat.Service, j *jobs.Service, t *tools.Service, cat *roles.Catalog, m model.Model) (*Engine, error) {
+	e := &Engine{Chat: c, Jobs: j, Tools: t, Catalog: cat, Model: m}
+	t.Settled = e.carryOn
+	t.Enqueue = func(ctx context.Context, tx pgx.Tx, call uuid.UUID) error {
+		// Safe to try again: only the first try finds the action waiting to run.
+		_, err := e.queue.InsertTx(ctx, tx, ActionArgs{Call: call}, nil)
+		return err
+	}
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &worker{e: e})
+	river.AddWorker(workers, &actionWorker{e: e})
 	q, err := river.NewClient(riverpgxv5.New(c.Pool), &river.Config{
 		Queues:               map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 20}},
 		Workers:              workers,
@@ -156,7 +186,18 @@ func (e *Engine) answer(ctx context.Context, a ReplyArgs) error {
 		e.fail(ctx, reply.ID, "", &model.Problem{Message: "This role is no longer part of Crewhatch."})
 		return nil
 	}
-	scene, err := e.scene(ctx, &channel, &bot, &to)
+	// A tool may already have changed something, so never do this twice.
+	if used, err := e.Chat.Q.CountChangesInReply(ctx, reply.ID); err != nil {
+		return err
+	} else if used > 0 {
+		e.fail(ctx, reply.ID, "", errHalfway)
+		return nil
+	}
+	asker := to.UserID
+	if a.For != nil {
+		asker = a.For
+	}
+	scene, err := e.scene(ctx, &channel, &bot, &reply, &to, asker)
 	if err != nil {
 		return err
 	}
@@ -177,11 +218,24 @@ func (e *Engine) answer(ctx context.Context, a ReplyArgs) error {
 			e.Chat.Publish(ctx, channel.ID, "partial", map[string]any{"id": reply.ID, "channel_id": channel.ID, "body": text})
 		},
 	}
-	if to.UserID != nil {
-		if t := e.codingTool(&channel, &bot, *to.UserID, role, scene.computers); t != nil {
-			req.Tools = []model.Tool{t.Tool}
-			req.CallTool = t.call
+	calls := map[string]func(context.Context, json.RawMessage) (string, bool){}
+	if asker != nil {
+		if t := e.codingTool(&channel, &bot, *asker, role, scene.computers); t != nil {
+			req.Tools = append(req.Tools, t.Tool)
+			calls[t.Name] = t.call
 		}
+		for _, o := range scene.offers {
+			req.Tools = append(req.Tools, o.ForModel())
+			calls[o.As] = func(ctx context.Context, in json.RawMessage) (string, bool) {
+				return e.Tools.Use(ctx, scene.turn, o, in)
+			}
+		}
+	}
+	req.CallTool = func(ctx context.Context, name string, in json.RawMessage) (string, bool) {
+		if f := calls[name]; f != nil {
+			return f(ctx, in)
+		}
+		return "There is no tool with that name.", true
 	}
 	text, err := e.Model.Reply(ctx, req)
 	if err != nil {
@@ -192,13 +246,45 @@ func (e *Engine) answer(ctx context.Context, a ReplyArgs) error {
 			return nil
 		}
 		slog.Error("bot couldn't answer", "bot", bot.Handle, "error", err)
+		if used, e2 := e.Chat.Q.CountChangesInReply(context.WithoutCancel(ctx), reply.ID); e2 != nil || used > 0 {
+			e.fail(context.WithoutCancel(ctx), reply.ID, text, errHalfway)
+			return nil
+		}
 		return err
 	}
 	if strings.TrimSpace(text) == "" {
 		text = "I don't have anything to add."
 	}
-	_, err = e.Chat.Update(ctx, channel.ID, reply.ID, text, "done")
+	if _, err = e.Chat.Update(ctx, channel.ID, reply.ID, text, "done"); err == nil {
+		e.carryOn(context.WithoutCancel(ctx), reply.ID) // someone may have approved while this was written
+	}
 	return err
+}
+
+var errHalfway = &model.Problem{Message: "I was interrupted after I had started using a tool. Look at the actions below before you ask again, because some may be done."}
+
+// carryOn gives a bot another turn once everything it asked for in a reply is
+// settled and a person approved some of it. Without a new yes there is no new
+// turn, so this can't go round on its own.
+func (e *Engine) carryOn(ctx context.Context, reply uuid.UUID) {
+	err := func() error {
+		done, err := e.Chat.Q.ClaimResume(ctx, reply)
+		if err != nil || len(done) == 0 {
+			return err
+		}
+		last := done[len(done)-1]
+		_, err = e.Chat.Post(ctx, chat.Draft{
+			Channel: last.ChannelID, Bot: &last.BotID, Status: "working",
+			With: func(tx pgx.Tx, _ *db.Queries, m db.Message) error {
+				_, err := e.queue.InsertTx(ctx, tx, ReplyArgs{Reply: m.ID, To: *last.MessageID, For: &last.RequestedBy}, nil)
+				return err
+			},
+		})
+		return err
+	}()
+	if err != nil {
+		slog.Error("a bot couldn't carry on after an action", "error", err)
+	}
 }
 
 func (e *Engine) fail(ctx context.Context, reply uuid.UUID, said string, cause error) {
@@ -217,7 +303,7 @@ func (e *Engine) fail(ctx context.Context, reply uuid.UUID, said string, cause e
 
 type codingTool struct {
 	model.Tool
-	call func(context.Context, string, json.RawMessage) (string, bool)
+	call func(context.Context, json.RawMessage) (string, bool)
 }
 
 // codingTool lets a bot whose role needs a coding agent propose a job on the
@@ -243,11 +329,8 @@ func (e *Engine) codingTool(c *db.Channel, bot *db.Bot, user uuid.UUID, role *ro
 			},
 			Required: []string{"computer", "repo", "agent", "task"},
 		},
-		call: func(ctx context.Context, name string, input json.RawMessage) (string, bool) {
+		call: func(ctx context.Context, input json.RawMessage) (string, bool) {
 			var in struct{ Computer, Repo, Agent, Task string }
-			if name != "propose_coding_job" {
-				return "There is no tool with that name.", true
-			}
 			if err := json.Unmarshal(input, &in); err != nil {
 				return "The input wasn't valid JSON.", true
 			}

@@ -24,6 +24,8 @@ services:
       # Requests arrive through Docker's own network. Safe because of ports above.
       CREWHATCH_PROXIES: 127.0.0.1,172.16.0.0/12,192.168.0.0/16
       CREWHATCH_SIGNUP: ${CREWHATCH_SIGNUP:-invite}
+      CREWHATCH_SECRET: ${CREWHATCH_SECRET:-}
+      CREWHATCH_LOCAL_TOOLS: ${CREWHATCH_LOCAL_TOOLS:-}
       CREWHATCH_MODEL: ${CREWHATCH_MODEL:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

@@ -3,12 +3,28 @@ export type Role = {
   description: string; handles: string[]; asks: Record<string, string>; needs: string[]; extras: string[];
   rules: string[]; skills: { name: string; description: string }[];
 };
-export type Category = { id: string; name: string; description: string; options: { id: string; name: string; works: boolean }[] };
+export type Category = { id: string; name: string; description: string; options: { id: string; name: string; built_in: boolean; later: boolean }[]; private: boolean };
 export type Catalog = { roles: Role[]; categories: Category[] };
 export type Me = { id: string; name: string; email: string; workspaces: { id: string; name: string; role: string }[] };
 export type Member = { id: string; name: string; role: "owner" | "admin" | "member"; online: boolean };
-export type Tool = { category: string; required: boolean; option: string; status: "connected" | "chosen" | "empty" };
-export type Bot = { id: string; role_id: string; name: string; handle: string; tools: Tool[]; state: "ready" | "needs_setup" };
+export type Tool = { category: string; required: boolean; option: string; status: "connected" | "broken" | "chosen" | "empty"; source: string; problem: string };
+export type Bot = { id: string; role_id: string; name: string; handle: string; tools: Tool[]; state: "ready" | "needs_setup" | "limited" };
+export type Rule = "allow" | "ask" | "off";
+export type ToolAction = { name: string; title: string; description: string; changes: boolean };
+export type Connection = { id: string; name: string; url: string; has_key: boolean; problem: string; checked_at: string; actions: ToolAction[] };
+export type ToolDetail = {
+  shared: boolean; private: boolean; actions: (ToolAction & { rule: Rule })[]; connection?: Connection;
+  workbook?: { size: number; updated_at: string; can_undo: boolean };
+};
+export type ActionStatus = "waiting" | "approved" | "running" | "done" | "failed" | "declined";
+export type Action = {
+  id: string; requested_by: string; decided_by: string | null; source: string; title: string; input: Record<string, unknown>;
+  status: ActionStatus; result: string; created_at: string;
+};
+export type Activity = {
+  id: string; at: string; cursor: number; bot: string; asked_by: string; decided_by: string; source: string; tool: string; title: string;
+  result: string; changes: boolean; status: ActionStatus; private: boolean;
+};
 export type Channel = {
   id: string; kind: "channel" | "dm"; name: string; topic: string; read_seq: number; top_seq: number;
   user_ids: string[]; bot_ids: string[];
@@ -28,7 +44,7 @@ export type Job = {
 };
 export type Message = {
   id: string; channel_id: string; seq: number; rev: number; user_id: string | null; bot_id: string | null;
-  body: string; status: "working" | "done" | "error"; client_id: string | null; created_at: string; job?: Job;
+  body: string; status: "working" | "done" | "error"; client_id: string | null; created_at: string; job?: Job; action?: Action;
 };
 export type JobEvent = { job_id: string; n: number; kind: string; text: string };
 
@@ -40,11 +56,12 @@ export class Refused extends Error {
 
 export async function call<T = void>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
+  const file = body instanceof Blob;
   try {
     res = await fetch("/api" + path, {
       method,
-      headers: body === undefined ? {} : { "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined ? {} : { "Content-Type": file ? "application/octet-stream" : "application/json" },
+      body: body === undefined ? undefined : file ? body : JSON.stringify(body),
     });
   } catch {
     throw new Refused(0, "Crewhatch can't be reached. Check your connection and try again.");

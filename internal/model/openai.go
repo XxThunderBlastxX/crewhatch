@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
@@ -47,9 +48,14 @@ func (c *compatible) Reply(ctx context.Context, r Request) (string, error) {
 		}
 	}
 	for _, t := range r.Tools {
+		schema := openai.FunctionParameters{"type": "object", "properties": t.Properties}
+		if len(t.Required) > 0 {
+			schema["required"] = t.Required
+		}
+		maps.Copy(schema, t.Extra)
 		params.Tools = append(params.Tools, openai.ChatCompletionFunctionTool(openai.FunctionDefinitionParam{
 			Name: t.Name, Description: openai.String(t.Description),
-			Parameters: openai.FunctionParameters{"type": "object", "properties": t.Properties, "required": t.Required},
+			Parameters: schema,
 		}))
 	}
 	said := ""
@@ -76,7 +82,7 @@ func (c *compatible) Reply(ctx context.Context, r Request) (string, error) {
 			params.Messages = append(params.Messages, openai.ToolMessage(out, call.ID))
 		}
 	}
-	return said, nil
+	return join(said, tooMany), nil
 }
 
 func (c *compatible) stream(ctx context.Context, params openai.ChatCompletionNewParams, onText func(string)) (*openai.ChatCompletionChoice, error) {

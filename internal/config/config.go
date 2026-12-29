@@ -14,6 +14,8 @@ type Config struct {
 	PublicURL   string   // where people open the app, used in invite links and cookies
 	Signup      string   // "open" or "invite"
 	Proxies     []string // addresses whose word on who is asking is trusted
+	Secret      string   // encrypts the keys of connected tools
+	LocalTools  []string // host:port of tool servers allowed inside the private network
 	RunnerDir   string   // holds the runner programs people can download
 
 	Provider      string // "anthropic", "openai" or "standin"
@@ -44,6 +46,8 @@ func Load() (*Config, error) {
 		PublicURL:     strings.TrimRight(env("CREWHATCH_URL", "http://localhost:8080"), "/"),
 		Signup:        env("CREWHATCH_SIGNUP", "open"),
 		Proxies:       strings.Split(env("CREWHATCH_PROXIES", "127.0.0.1,::1"), ","),
+		Secret:        env("CREWHATCH_SECRET", ""),
+		LocalTools:    strings.Split(env("CREWHATCH_LOCAL_TOOLS", ""), ","),
 		RunnerDir:     env("CREWHATCH_RUNNERS", "runners"),
 		Provider:      env("CREWHATCH_PROVIDER", ""),
 		Model:         env("CREWHATCH_MODEL", ""),

@@ -5,6 +5,7 @@
 package db
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,10 +21,13 @@ type Bot struct {
 }
 
 type BotTool struct {
-	BotID     uuid.UUID `json:"bot_id"`
-	Category  string    `json:"category"`
-	OptionID  string    `json:"option_id"`
-	UpdatedAt time.Time `json:"updated_at"`
+	BotID        uuid.UUID  `json:"bot_id"`
+	Category     string     `json:"category"`
+	OptionID     string     `json:"option_id"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	ConnectionID *uuid.UUID `json:"connection_id"`
+	Rules        []byte     `json:"rules"`
+	Shared       bool       `json:"shared"`
 }
 
 type Channel struct {
@@ -52,6 +56,20 @@ type ChannelRead struct {
 type ChannelUser struct {
 	ChannelID uuid.UUID `json:"channel_id"`
 	UserID    uuid.UUID `json:"user_id"`
+}
+
+type Connection struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Name        string     `json:"name"`
+	Url         string     `json:"url"`
+	Header      string     `json:"header"`
+	Secret      []byte     `json:"secret"`
+	Tools       []byte     `json:"tools"`
+	Problem     string     `json:"problem"`
+	CreatedBy   *uuid.UUID `json:"created_by"`
+	CheckedAt   time.Time  `json:"checked_at"`
+	CreatedAt   time.Time  `json:"created_at"`
 }
 
 type Invite struct {
@@ -139,12 +157,45 @@ type Session struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type ToolCall struct {
+	ID           uuid.UUID       `json:"id"`
+	WorkspaceID  uuid.UUID       `json:"workspace_id"`
+	ChannelID    uuid.UUID       `json:"channel_id"`
+	ReplyID      uuid.UUID       `json:"reply_id"`
+	MessageID    *uuid.UUID      `json:"message_id"`
+	BotID        uuid.UUID       `json:"bot_id"`
+	RequestedBy  uuid.UUID       `json:"requested_by"`
+	Category     string          `json:"category"`
+	OptionID     string          `json:"option_id"`
+	ConnectionID *uuid.UUID      `json:"connection_id"`
+	Source       string          `json:"source"`
+	Tool         string          `json:"tool"`
+	Title        string          `json:"title"`
+	Input        json.RawMessage `json:"input"`
+	Changes      bool            `json:"changes"`
+	Status       string          `json:"status"`
+	Result       string          `json:"result"`
+	DecidedBy    *uuid.UUID      `json:"decided_by"`
+	Resumed      bool            `json:"resumed"`
+	CreatedAt    time.Time       `json:"created_at"`
+	FinishedAt   *time.Time      `json:"finished_at"`
+}
+
 type User struct {
 	ID           uuid.UUID `json:"id"`
 	Email        string    `json:"email"`
 	Name         string    `json:"name"`
 	PasswordHash string    `json:"password_hash"`
 	CreatedAt    time.Time `json:"created_at"`
+}
+
+type Workbook struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	Category    string    `json:"category"`
+	Data        []byte    `json:"data"`
+	Previous    []byte    `json:"previous"`
+	Version     int32     `json:"version"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 type Workspace struct {

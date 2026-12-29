@@ -24,6 +24,22 @@ function script(body) {
     if (last.includes("tool_result")) return [{ text: "The task is below. Press **Start on my computer** when it looks right." }];
     if (/fix|build|add/i.test(last)) return [{ text: "This looks like a small fix." }, { tool: "propose_coding_job", input: { computer: "Laptop", repo: "shop", agent: "claude-code", task: "Trim spaces around the name in greet.js.\nCheck: greet(' Asha ') returns 'Hello Asha'." } }];
   }
+  const hr = tools.filter((t) => t.startsWith("hr_records-"));
+  if (hr.length) {
+    const last = body.messages.at(-1);
+    const words = JSON.stringify(last.content);
+    const answer = Array.isArray(last.content) && last.content.find((c) => c.type === "tool_result");
+    const text = answer && (typeof answer.content === "string" ? answer.content : answer.content.map((c) => c.text ?? "").join("\n"));
+    const tool = (n) => hr.find((t) => t.endsWith(n));
+    if (text?.startsWith("Not done yet")) return [{ text: "Here's the entry for Priya. Approve it below if it looks right." }];
+    if (text) return [{ text: `Here's what the records say:\n\n\`\`\`\n${text.trim()}\n\`\`\`` }];
+    if (words.includes("The actions you asked for were decided")) return [{ text: "Priya is in the records. Next, shall I draft her first-week checklist?" }];
+    if (/add /i.test(words.slice(words.lastIndexOf(": "))))
+      return tool("add_row")
+        ? [{ tool: tool("add_row"), input: { sheet: "People", values: { Name: "Priya Shah", Role: "Product designer", Team: "Design", "Start date": "2027-01-11", Status: "Joining" } } }]
+        : [{ tool: tool("add_person"), input: { name: "Priya Shah", role: "Product designer" } }];
+    return [{ text: "Let me check." }, tool("read_rows") ? { tool: tool("read_rows"), input: { sheet: "People" } } : { tool: tool("list_people"), input: {} }];
+  }
   if (/competitor/i.test(flat)) return [{ text: "Three to watch, from what I know. Please check the prices, because I can't search the web yet.\n\n| Company | Angle | Starting price |\n|---|---|---|\n| Northwind | Easy setup | about $29 (a guess) |\n| Fabrikam | Big teams | about $99 (a guess) |\n| Contoso | Open source | free |\n\nAsk @Sales which of them comes up in calls." }];
   return [{ text: "Got it. Tell me a little more and I'll get going." }];
 }

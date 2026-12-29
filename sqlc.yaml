@@ -17,6 +17,8 @@ sql:
           - db_type: uuid
             nullable: true
             go_type: { import: github.com/google/uuid, type: UUID, pointer: true }
+          - column: tool_calls.input
+            go_type: encoding/json.RawMessage
           - db_type: timestamptz
             go_type: time.Time
           - db_type: timestamptz

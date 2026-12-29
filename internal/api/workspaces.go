@@ -99,14 +99,16 @@ func listOf(items []string) string {
 type botView struct {
 	db.Bot
 	Tools []toolView `json:"tools"`
-	State string     `json:"state"` // ready or needs_setup
+	State string     `json:"state"` // ready, needs_setup or limited
 }
 
 type toolView struct {
 	Category string `json:"category"`
 	Required bool   `json:"required"`
 	Option   string `json:"option"`
-	Status   string `json:"status"` // connected, chosen or empty
+	Status   string `json:"status"` // connected, broken, chosen or empty
+	Source   string `json:"source"` // the connection's name
+	Problem  string `json:"problem"`
 }
 
 // botViews says what each bot has and still needs, for the person looking. The
@@ -120,12 +122,16 @@ func (s *Server) botViews(c *gin.Context, workspace uuid.UUID) ([]botView, error
 	if err != nil {
 		return nil, err
 	}
-	chosen := map[uuid.UUID]map[string]string{}
+	conns, err := s.Q.ListConnections(c, workspace)
+	if err != nil {
+		return nil, err
+	}
+	chosen := map[uuid.UUID]map[string]db.BotTool{}
 	for _, t := range rows {
 		if chosen[t.BotID] == nil {
-			chosen[t.BotID] = map[string]string{}
+			chosen[t.BotID] = map[string]db.BotTool{}
 		}
-		chosen[t.BotID][t.Category] = t.OptionID
+		chosen[t.BotID][t.Category] = t
 	}
 	mine, err := s.Q.ListRunnersForUser(c, db.ListRunnersForUserParams{WorkspaceID: workspace, UserID: me(c).ID})
 	if err != nil {
@@ -142,9 +148,20 @@ func (s *Server) botViews(c *gin.Context, workspace uuid.UUID) ([]botView, error
 		v := botView{Bot: b, Tools: []toolView{}, State: "ready"}
 		if r := s.Catalog.Role(b.RoleID); r != nil {
 			add := func(category string, required bool) {
-				t := toolView{Category: category, Required: required, Option: chosen[b.ID][category], Status: "empty"}
-				if t.Option != "" {
+				t := toolView{Category: category, Required: required, Option: chosen[b.ID][category].OptionID, Status: "empty"}
+				if o := s.Catalog.Option(category, t.Option); o != nil {
 					t.Status = "chosen"
+					if o.BuiltIn {
+						t.Status = "connected"
+					}
+				}
+				for _, conn := range conns {
+					if id := chosen[b.ID][category].ConnectionID; id != nil && *id == conn.ID {
+						t.Status, t.Source, t.Problem = "connected", conn.Name, conn.Problem
+						if conn.Problem != "" {
+							t.Status = "broken"
+						}
+					}
 				}
 				if category == "coding_agent" {
 					t.Option, t.Status = agent, "empty"
@@ -152,8 +169,11 @@ func (s *Server) botViews(c *gin.Context, workspace uuid.UUID) ([]botView, error
 						t.Status = "connected"
 					}
 				}
-				if required && t.Status != "connected" {
+				switch {
+				case required && t.Status != "connected" && t.Status != "broken":
 					v.State = "needs_setup"
+				case t.Status == "broken" && v.State == "ready":
+					v.State = "limited"
 				}
 				v.Tools = append(v.Tools, t)
 			}
@@ -343,42 +363,6 @@ func (s *Server) addBot(c *gin.Context) {
 	}
 	s.changed(b.WorkspaceID)
 	c.JSON(201, b)
-}
-
-func (s *Server) chooseTool(c *gin.Context) {
-	id, ok := param(c, "bot")
-	if !ok {
-		return
-	}
-	var in struct {
-		OptionID string `json:"option_id"`
-	}
-	if !read(c, &in) {
-		return
-	}
-	b, err := s.Q.GetBot(c, id)
-	if err != nil || b.WorkspaceID != member(c).WorkspaceID {
-		fail(c, chat.ErrNotFound)
-		return
-	}
-	category := c.Param("category")
-	r := s.Catalog.Role(b.RoleID)
-	uses := false
-	if r != nil {
-		for _, n := range append(append([]string{}, r.Needs...), r.Extras...) {
-			uses = uses || n == category
-		}
-	}
-	if !uses || category == "coding_agent" || s.Catalog.Option(category, in.OptionID) == nil {
-		refuse(c, 400, "That tool doesn't fit this teammate.")
-		return
-	}
-	if err := s.Q.SetBotTool(c, db.SetBotToolParams{BotID: id, Category: category, OptionID: in.OptionID}); err != nil {
-		fail(c, err)
-		return
-	}
-	s.changed(b.WorkspaceID)
-	c.Status(204)
 }
 
 var channelName = regexp.MustCompile(`^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}_-]{0,39}$`)

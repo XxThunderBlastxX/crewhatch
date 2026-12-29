@@ -14,9 +14,10 @@ import (
 )
 
 type Option struct {
-	ID    string `yaml:"id" json:"id"`
-	Name  string `yaml:"name" json:"name"`
-	Works bool   `yaml:"works" json:"works"`
+	ID      string `yaml:"id" json:"id"`
+	Name    string `yaml:"name" json:"name"`
+	BuiltIn bool   `yaml:"built_in" json:"built_in"` // works without another account
+	Later   bool   `yaml:"later" json:"later"`       // can't be used yet
 }
 
 type Category struct {
@@ -24,6 +25,16 @@ type Category struct {
 	Name        string   `yaml:"name" json:"name"`
 	Description string   `yaml:"description" json:"description"`
 	Options     []Option `yaml:"options" json:"options"`
+	// Private categories hold things about people or money. Until an admin
+	// shares one, only owners and admins can use it, in a private chat.
+	Private bool `yaml:"private" json:"private"`
+	// Sheets is what a new built-in Excel file starts with.
+	Sheets []Sheet `yaml:"sheets" json:"-"`
+}
+
+type Sheet struct {
+	Name    string   `yaml:"name"`
+	Columns []string `yaml:"columns"`
 }
 
 type Skill struct {
@@ -81,6 +92,11 @@ func Load(fsys fs.FS) (*Catalog, error) {
 		cat := &c.Categories[i]
 		if len(cat.Options) == 0 {
 			return nil, fmt.Errorf("tools.yaml: %s has no options", cat.ID)
+		}
+		for _, o := range cat.Options {
+			if o.BuiltIn && len(cat.Sheets) == 0 {
+				return nil, fmt.Errorf("tools.yaml: %s has a built-in option but no sheets", cat.ID)
+			}
 		}
 		c.cats[cat.ID] = cat
 	}

@@ -1,12 +1,15 @@
 # Tool categories and the options offered for each.
-# works: true means Crewhatch can use the option today. Every other option can be
-# chosen now and is connected in the tools phase.
+# built_in: true needs no other account: Crewhatch keeps the Excel file itself, and
+# sheets says what a new one holds. later: true can't be used yet. Every other
+# option is connected through its MCP address.
+# private: true keeps a category to owners and admins, in private chats, until an
+# admin shares it.
 - id: coding_agent
   name: Coding agent
   description: Writes and changes code on your own computer
   options:
-    - { id: claude-code, name: Claude Code, works: true }
-    - { id: codex, name: Codex, works: true }
+    - { id: claude-code, name: Claude Code }
+    - { id: codex, name: Codex }
     - { id: gemini-cli, name: Gemini CLI }
     - { id: cursor, name: Cursor }
     - { id: opencode, name: OpenCode }
@@ -31,7 +34,7 @@
   name: Documents
   description: Where plans and notes are kept
   options:
-    - { id: team-files, name: Built-in team files }
+    - { id: team-files, name: Built-in team files, later: true }
     - { id: notion, name: Notion }
     - { id: google-drive, name: Google Drive and Docs }
     - { id: confluence, name: Confluence }
@@ -116,8 +119,10 @@
 - id: crm
   name: CRM
   description: Customers and deals
+  sheets:
+    - { name: Deals, columns: [Company, Contact, Email, Stage, Value, Next step, Next step date, Owner, Notes] }
   options:
-    - { id: spreadsheet, name: Built-in spreadsheet }
+    - { id: spreadsheet, name: Built-in Excel file, built_in: true }
     - { id: hubspot, name: HubSpot }
     - { id: attio, name: Attio }
     - { id: pipedrive, name: Pipedrive }
@@ -157,8 +162,12 @@
 - id: hr_records
   name: HR records
   description: People, roles and time off
+  private: true
+  sheets:
+    - { name: People, columns: [Name, Role, Team, Manager, Email, Start date, Status] }
+    - { name: Time off, columns: [Name, Type, From, To, Working days, Status, Notes] }
   options:
-    - { id: excel, name: Built-in Excel files }
+    - { id: excel, name: Built-in Excel file, built_in: true }
     - { id: google-sheets, name: Google Sheets }
     - { id: bamboohr, name: BambooHR }
     - { id: zoho-people, name: Zoho People }
@@ -167,8 +176,12 @@
 - id: hiring
   name: Hiring
   description: Openings and candidates
+  private: true
+  sheets:
+    - { name: Openings, columns: [Title, Team, Status, Opened, Notes] }
+    - { name: Candidates, columns: [Name, Opening, Stage, Email, Next step, Notes] }
   options:
-    - { id: spreadsheet, name: Built-in spreadsheet }
+    - { id: spreadsheet, name: Built-in Excel file, built_in: true }
     - { id: ashby, name: Ashby }
     - { id: greenhouse, name: Greenhouse }
     - { id: workable, name: Workable }
@@ -176,6 +189,7 @@
 - id: payroll
   name: Payroll
   description: Pay runs, read only
+  private: true
   options:
     - { id: gusto, name: Gusto }
     - { id: deel, name: Deel }
@@ -184,8 +198,9 @@
 - id: contracts
   name: Contracts
   description: Agreements and signatures
+  private: true
   options:
-    - { id: team-files, name: Built-in team files }
+    - { id: team-files, name: Built-in team files, later: true }
     - { id: docusign, name: Docusign }
     - { id: pandadoc, name: PandaDoc }
     - { id: custom-mcp, name: Something else (your own MCP server) }

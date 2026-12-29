@@ -247,12 +247,16 @@ func TestSinceReturnsOnlyWhatChanged(t *testing.T) {
 	a := w.signup("Asha")
 	_, general := a.team("hr")
 	a.say(general, "@HR hi")
-	eventually(t, "answer", func() bool { m := a.messages(general, ""); return m[len(m)-1]["status"] == "done" })
-	all := a.messages(general, "")
-	mine := all[1]
-	got := a.messages(general, fmt.Sprintf("?since=%v", mine["rev"]))
-	if len(got) != 1 || got[0]["status"] != "done" {
-		t.Fatalf("got %v, want only the finished answer", got)
+	var all []obj
+	eventually(t, "answer", func() bool {
+		all = a.messages(general, "")
+		task, _ := all[1]["task"].(obj)
+		return len(all) == 3 && task["status"] == "done"
+	})
+	// Since the greeting: the question, whose task ended, and the finished answer.
+	got := a.messages(general, fmt.Sprintf("?since=%v", all[0]["rev"]))
+	if len(got) != 2 || got[0]["id"] != all[2]["id"] || got[0]["status"] != "done" || got[1]["id"] != all[1]["id"] {
+		t.Fatalf("got %v, want each change once, as it is now", got)
 	}
 	seen := map[any]bool{}
 	for _, m := range all {
@@ -634,9 +638,6 @@ func TestJobWaitsForAComputerThatIsAway(t *testing.T) {
 func TestBotProposesAndOnlyTheAskerStarts(t *testing.T) {
 	var said string
 	w := start(t, scripted(func(ctx context.Context, r model.Request) (string, error) {
-		if len(r.Tools) != 1 {
-			return "no tool", nil
-		}
 		in, _ := json.Marshal(obj{"computer": "Laptop", "repo": "shop", "agent": "claude-code", "task": "Add search"})
 		said, _ = r.CallTool(ctx, "propose_coding_job", in)
 		if _, failed := r.CallTool(ctx, "propose_coding_job", in); !failed {

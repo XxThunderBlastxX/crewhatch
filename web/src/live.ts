@@ -115,6 +115,7 @@ export function useLive(workspace: string) {
         else if (type === "workspace" || type === "runners") {
           qc.invalidateQueries({ queryKey: ["workspace", workspace] });
           qc.invalidateQueries({ queryKey: ["tool"] });
+          qc.invalidateQueries({ queryKey: ["notes"] });
         }
       };
       ws.onclose = () => {

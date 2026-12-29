@@ -105,6 +105,10 @@ func (s *Server) Handler() http.Handler {
 	w.POST("/dms", s.openDM)
 	w.POST("/runners/pair", s.startPairing)
 	w.DELETE("/runners/:runner", s.removeRunner)
+	w.GET("/notes", s.listNotes)
+	w.POST("/notes", s.addNote)
+	w.PUT("/notes/:note", s.changeNote)
+	w.DELETE("/notes/:note", s.removeNote)
 	admin := w.Group("", needAdmin)
 	admin.POST("/invites", s.createInvite)
 	admin.DELETE("/members/:user", s.removeMember)
@@ -120,6 +124,8 @@ func (s *Server) Handler() http.Handler {
 	admin.PUT("/workbooks/:category", s.uploadWorkbook)
 	admin.POST("/workbooks/:category/undo", s.undoWorkbook)
 	admin.GET("/activity", s.activity)
+	admin.GET("/limits", s.showLimits)
+	admin.PUT("/limits", s.setLimits)
 
 	ch := u.Group("/channels/:channel", s.needChannel)
 	ch.GET("/messages", s.listMessages)
@@ -132,6 +138,7 @@ func (s *Server) Handler() http.Handler {
 	j.POST("/start", s.approveJob)
 	j.POST("/stop", s.stopJob)
 
+	u.POST("/tasks/:task/stop", s.stopTask)
 	u.POST("/actions/:action/approve", s.decideAction(true))
 	u.POST("/actions/:action/decline", s.decideAction(false))
 

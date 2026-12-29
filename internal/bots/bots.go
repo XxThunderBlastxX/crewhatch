@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,7 +27,6 @@ import (
 const (
 	history    = 40 // messages a bot reads before it answers
 	maxAnswers = 4  // bots that answer one message
-	replyTime  = 5 * time.Minute
 )
 
 type Engine struct {
@@ -36,16 +36,18 @@ type Engine struct {
 	Catalog *roles.Catalog
 	Model   model.Model
 	queue   *river.Client[pgx.Tx]
+
+	mu   sync.Mutex
+	live map[uuid.UUID]live // by the message each turn is written to
 }
 
 // ReplyArgs is a bot's turn to answer. It is saved in the database with the
 // message, so a restart doesn't lose it.
 type ReplyArgs struct {
 	Reply uuid.UUID `json:"reply"` // the bot's empty message, already in the chat
-	To    uuid.UUID `json:"to"`    // the message it answers
-	// For is set when the bot carries on after a person approved an action: it
-	// is who asked in the first place, and To is the action's card.
-	For *uuid.UUID `json:"for,omitempty"`
+	// To is the message it answers. When the bot carries on after a person
+	// approved an action, it is that action's card.
+	To uuid.UUID `json:"to"`
 }
 
 func (ReplyArgs) Kind() string { return "bot_reply" }
@@ -55,7 +57,7 @@ type worker struct {
 	e *Engine
 }
 
-func (w *worker) Timeout(*river.Job[ReplyArgs]) time.Duration { return replyTime + 30*time.Second }
+func (w *worker) Timeout(*river.Job[ReplyArgs]) time.Duration { return taskTime + time.Minute }
 
 func (w *worker) Work(ctx context.Context, job *river.Job[ReplyArgs]) error {
 	err := w.e.answer(ctx, job.Args)
@@ -84,7 +86,7 @@ func (w *actionWorker) Work(ctx context.Context, job *river.Job[ActionArgs]) err
 }
 
 func New(c *chat.Service, j *jobs.Service, t *tools.Service, cat *roles.Catalog, m model.Model) (*Engine, error) {
-	e := &Engine{Chat: c, Jobs: j, Tools: t, Catalog: cat, Model: m}
+	e := &Engine{Chat: c, Jobs: j, Tools: t, Catalog: cat, Model: m, live: map[uuid.UUID]live{}}
 	t.Settled = e.carryOn
 	t.Enqueue = func(ctx context.Context, tx pgx.Tx, call uuid.UUID) error {
 		// Safe to try again: only the first try finds the action waiting to run.
@@ -98,14 +100,20 @@ func New(c *chat.Service, j *jobs.Service, t *tools.Service, cat *roles.Catalog,
 		Queues:               map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 20}},
 		Workers:              workers,
 		MaxAttempts:          3,
-		RescueStuckJobsAfter: replyTime + time.Minute,
+		RescueStuckJobsAfter: taskTime + 2*time.Minute,
 		Logger:               slog.New(slog.DiscardHandler),
 	})
 	e.queue = q
 	return e, err
 }
 
-func (e *Engine) Run(ctx context.Context) error  { return e.queue.Start(ctx) }
+func (e *Engine) Run(ctx context.Context) error {
+	if err := e.closeInterrupted(ctx); err != nil {
+		return err
+	}
+	return e.queue.Start(ctx)
+}
+
 func (e *Engine) Stop(ctx context.Context) error { return e.queue.Stop(ctx) }
 
 var mention = regexp.MustCompile(`(?:^|[^\p{L}\p{N}_@.])@([\p{L}\p{N}_]+)`)
@@ -130,7 +138,8 @@ func Mentioned(body string, list []db.Bot) []db.Bot {
 
 // Wake lets the right bots answer a person's message: the ones tagged, or the
 // bot in a direct message. Only people's messages come through here, so bots
-// can't set each other off.
+// can't set each other off by talking. They ask each other with a tool instead,
+// which has limits.
 func (e *Engine) Wake(ctx context.Context, c *db.Channel, m *chat.Message) error {
 	all, err := e.Chat.Q.ListBots(ctx, c.WorkspaceID)
 	if err != nil {
@@ -146,11 +155,23 @@ func (e *Engine) Wake(ctx context.Context, c *db.Channel, m *chat.Message) error
 	if len(who) > maxAnswers {
 		who = who[:maxAnswers]
 	}
-	for _, b := range who {
+	var task db.Task
+	for i, b := range who {
 		_, err := e.Chat.Post(ctx, chat.Draft{
 			Channel: c.ID, Bot: &b.ID, Status: "working",
-			With: func(tx pgx.Tx, _ *db.Queries, reply db.Message) error {
-				_, err := e.queue.InsertTx(ctx, tx, ReplyArgs{Reply: reply.ID, To: m.ID}, nil)
+			With: func(tx pgx.Tx, q *db.Queries, reply db.Message) (err error) {
+				if i == 0 {
+					task, err = q.CreateTask(ctx, db.CreateTaskParams{
+						WorkspaceID: c.WorkspaceID, ChannelID: c.ID, MessageID: m.ID, RequestedBy: *m.UserID, Deadline: time.Now().Add(taskTime),
+					})
+					if err != nil {
+						return err
+					}
+				}
+				if err = q.AddTaskReply(ctx, db.AddTaskReplyParams{ReplyID: reply.ID, TaskID: task.ID}); err != nil {
+					return err
+				}
+				_, err = e.queue.InsertTx(ctx, tx, ReplyArgs{Reply: reply.ID, To: m.ID}, nil)
 				return err
 			},
 		})
@@ -158,7 +179,10 @@ func (e *Engine) Wake(ctx context.Context, c *db.Channel, m *chat.Message) error
 			return err
 		}
 	}
-	return nil
+	if len(who) == 0 {
+		return nil
+	}
+	return e.Chat.Touch(ctx, c.ID, m.ID) // it has a Stop button now
 }
 
 func (e *Engine) answer(ctx context.Context, a ReplyArgs) error {
@@ -186,68 +210,59 @@ func (e *Engine) answer(ctx context.Context, a ReplyArgs) error {
 		e.fail(ctx, reply.ID, "", &model.Problem{Message: "This role is no longer part of Crewhatch."})
 		return nil
 	}
-	// A tool may already have changed something, so never do this twice.
-	if used, err := e.Chat.Q.CountChangesInReply(ctx, reply.ID); err != nil {
+	task, err := e.Chat.Q.GetTaskOfReply(ctx, reply.ID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		e.fail(ctx, reply.ID, "", &model.Problem{Message: "This server was updated before I could answer. Ask me again."})
+		return nil
+	}
+	if err != nil {
 		return err
-	} else if used > 0 {
+	}
+	// A tool may already have changed something, so never do this twice.
+	if used, err := e.began(ctx, reply.ID); err != nil {
+		return err
+	} else if used {
 		e.fail(ctx, reply.ID, "", errHalfway)
 		return nil
 	}
-	asker := to.UserID
-	if a.For != nil {
-		asker = a.For
+	if time.Now().After(task.Deadline) {
+		// The server was down. Nothing was done yet, so start the clock again.
+		task.Deadline = time.Now().Add(taskTime)
+		if _, err := e.Chat.Q.ResumeTask(ctx, db.ResumeTaskParams{ID: task.ID, Deadline: task.Deadline}); err != nil {
+			return err
+		}
 	}
-	scene, err := e.scene(ctx, &channel, &bot, &reply, &to, asker)
-	if err != nil {
-		return err
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, replyTime)
+	after := context.WithoutCancel(ctx) // for what must be written down in any case
+	ctx, cancel := context.WithDeadline(ctx, task.Deadline)
 	defer cancel()
-	var last time.Time
-	req := model.Request{
-		System: scene.system(role),
-		Turns:  scene.turns,
-		OnText: func(text string) {
-			if time.Since(last) < 80*time.Millisecond {
-				return
-			}
-			last = time.Now()
-			// Not saved and not numbered: each one replaces the one before, and
-			// the finished message replaces them all.
-			e.Chat.Publish(ctx, channel.ID, "partial", map[string]any{"id": reply.ID, "channel_id": channel.ID, "body": text})
-		},
-	}
-	calls := map[string]func(context.Context, json.RawMessage) (string, bool){}
-	if asker != nil {
-		if t := e.codingTool(&channel, &bot, *asker, role, scene.computers); t != nil {
-			req.Tools = append(req.Tools, t.Tool)
-			calls[t.Name] = t.call
+	ctx, done := e.track(ctx, task.ID, reply.ID)
+	defer done()
+
+	r := &run{task: task, channel: &channel, bot: &bot, role: role, reply: &reply}
+	text, err := func() (string, error) {
+		var err error
+		if r.meter, err = e.Meter(ctx, channel.WorkspaceID); err != nil {
+			return "", err
 		}
-		for _, o := range scene.offers {
-			req.Tools = append(req.Tools, o.ForModel())
-			calls[o.As] = func(ctx context.Context, in json.RawMessage) (string, bool) {
-				return e.Tools.Use(ctx, scene.turn, o, in)
-			}
+		s, err := e.scene(ctx, r)
+		if err != nil {
+			return "", err
 		}
-	}
-	req.CallTool = func(ctx context.Context, name string, in json.RawMessage) (string, bool) {
-		if f := calls[name]; f != nil {
-			return f(ctx, in)
+		if err := s.readChannel(ctx, &reply, &to); err != nil {
+			return "", err
 		}
-		return "There is no tool with that name.", true
-	}
-	text, err := e.Model.Reply(ctx, req)
-	if err != nil {
+		return e.think(ctx, r, s)
+	}()
+	if err = stopped(ctx, err); err != nil {
 		var p *model.Problem
 		if errors.As(err, &p) || errors.Is(err, context.DeadlineExceeded) {
 			// Trying again won't help, so say so now.
-			e.fail(context.WithoutCancel(ctx), reply.ID, text, err)
+			e.fail(after, reply.ID, text, err)
 			return nil
 		}
 		slog.Error("bot couldn't answer", "bot", bot.Handle, "error", err)
-		if used, e2 := e.Chat.Q.CountChangesInReply(context.WithoutCancel(ctx), reply.ID); e2 != nil || used > 0 {
-			e.fail(context.WithoutCancel(ctx), reply.ID, text, errHalfway)
+		if used, e2 := e.began(after, reply.ID); e2 != nil || used {
+			e.fail(after, reply.ID, text, errHalfway)
 			return nil
 		}
 		return err
@@ -255,13 +270,91 @@ func (e *Engine) answer(ctx context.Context, a ReplyArgs) error {
 	if strings.TrimSpace(text) == "" {
 		text = "I don't have anything to add."
 	}
-	if _, err = e.Chat.Update(ctx, channel.ID, reply.ID, text, "done"); err == nil {
-		e.carryOn(context.WithoutCancel(ctx), reply.ID) // someone may have approved while this was written
+	if _, err = e.Chat.Update(after, channel.ID, reply.ID, text, "done"); err == nil {
+		e.carryOn(after, reply.ID) // someone may have approved while this was written
+		e.settle(after, task.ID)
 	}
 	return err
 }
 
-var errHalfway = &model.Problem{Message: "I was interrupted after I had started using a tool. Look at the actions below before you ask again, because some may be done."}
+type tool struct {
+	model.Tool
+	call func(context.Context, json.RawMessage) (string, bool)
+}
+
+// think lets the model answer, with every tool this bot may use right now.
+func (e *Engine) think(ctx context.Context, r *run, s *scene) (string, error) {
+	var last time.Time
+	req := model.Request{
+		System: s.system(r),
+		Turns:  s.turns,
+		OnText: func(text string) {
+			if time.Since(last) < 80*time.Millisecond {
+				return
+			}
+			last = time.Now()
+			// Not saved and not numbered: each one replaces the one before, and
+			// the finished message replaces them all.
+			e.Chat.Publish(ctx, r.channel.ID, "partial", map[string]any{"id": r.reply.ID, "channel_id": r.channel.ID, "body": text})
+		},
+		Check: func(ctx context.Context) error { return e.check(ctx, r) },
+		Used:  func(tokens int64) { e.spend(ctx, r, tokens) },
+	}
+	calls := map[string]func(context.Context, json.RawMessage) (string, bool){}
+	add := func(t tool) {
+		req.Tools = append(req.Tools, t.Tool)
+		calls[t.Name] = t.call
+	}
+	if t := e.codingTool(r.channel, r.bot, r.task.RequestedBy, r.role, s.computers); t != nil {
+		add(*t)
+	}
+	for _, o := range s.offers {
+		add(tool{o.ForModel(), func(ctx context.Context, in json.RawMessage) (string, bool) {
+			if why := e.tight(ctx, r, wrapTime/2); why != "" {
+				return why, true
+			}
+			return e.Tools.Use(ctx, s.turn, o, in)
+		}})
+	}
+	for _, t := range e.askTools(r, s) {
+		add(t)
+	}
+	if t := e.rememberTool(r, s); t != nil {
+		add(*t)
+	}
+	req.CallTool = func(ctx context.Context, name string, in json.RawMessage) (string, bool) {
+		f := calls[name]
+		switch {
+		case f == nil:
+			return "There is no tool with that name.", true
+		case ctx.Err() != nil:
+			return "Stopped.", true
+		case r.ended != "":
+			return "Your turn is over.", true
+		}
+		return f(ctx, in)
+	}
+	err := e.check(ctx, r)
+	text := ""
+	if err == nil {
+		text, err = e.Model.Reply(ctx, req)
+		e.closeQuestions(ctx, r)
+	}
+	if errors.Is(err, errEnded) {
+		err = nil
+	}
+	return text, err
+}
+
+// stopped tells a turn someone ended apart from one that went wrong.
+func stopped(ctx context.Context, err error) error {
+	if err != nil && errors.Is(context.Cause(ctx), errStopped) {
+		return errStopped
+	}
+	return err
+}
+
+var errHalfway = &model.Problem{Message: "I was interrupted after I had started using a tool or asking a teammate. Look at what is below before you ask again, because some of it may be done."}
 
 // carryOn gives a bot another turn once everything it asked for in a reply is
 // settled and a person approved some of it. Without a new yes there is no new
@@ -273,16 +366,40 @@ func (e *Engine) carryOn(ctx context.Context, reply uuid.UUID) {
 			return err
 		}
 		last := done[len(done)-1]
+		var task db.Task
 		_, err = e.Chat.Post(ctx, chat.Draft{
 			Channel: last.ChannelID, Bot: &last.BotID, Status: "working",
-			With: func(tx pgx.Tx, _ *db.Queries, m db.Message) error {
-				_, err := e.queue.InsertTx(ctx, tx, ReplyArgs{Reply: m.ID, To: *last.MessageID, For: &last.RequestedBy}, nil)
+			With: func(tx pgx.Tx, q *db.Queries, m db.Message) error {
+				ends := time.Now().Add(taskTime)
+				var err error
+				task, err = q.GetTaskOfReply(ctx, reply)
+				if errors.Is(err, pgx.ErrNoRows) { // asked before tasks existed
+					task, err = q.CreateTask(ctx, db.CreateTaskParams{
+						WorkspaceID: last.WorkspaceID, ChannelID: last.ChannelID, MessageID: *last.MessageID, RequestedBy: last.RequestedBy, Deadline: ends,
+					})
+				}
+				if err != nil {
+					return err
+				}
+				// The same task goes on, with what is left of its limits.
+				if n, err := q.ResumeTask(ctx, db.ResumeTaskParams{ID: task.ID, Deadline: ends}); err != nil {
+					return err
+				} else if n == 0 {
+					return errStopped
+				}
+				if err := q.AddTaskReply(ctx, db.AddTaskReplyParams{ReplyID: m.ID, TaskID: task.ID}); err != nil {
+					return err
+				}
+				_, err = e.queue.InsertTx(ctx, tx, ReplyArgs{Reply: m.ID, To: *last.MessageID}, nil)
 				return err
 			},
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return e.Chat.Touch(ctx, task.ChannelID, task.MessageID)
 	}()
-	if err != nil {
+	if err != nil && !errors.Is(err, errStopped) {
 		slog.Error("a bot couldn't carry on after an action", "error", err)
 	}
 }
@@ -296,19 +413,29 @@ func (e *Engine) fail(ctx context.Context, reply uuid.UUID, said string, cause e
 	if said != "" {
 		body = said + "\n\n" + body
 	}
-	if _, err := e.Chat.Update(ctx, m.ChannelID, reply, body, "error"); err != nil {
+	status := "error"
+	if errors.Is(cause, errStopped) {
+		status = "done" // someone wanted this
+	}
+	if q, err := e.Chat.Q.ListRequestsForMessages(ctx, []uuid.UUID{reply}); err == nil && len(q) > 0 {
+		// A request's words are kept with the request.
+		err = e.closeRequest(ctx, m.ChannelID, db.FinishBotRequestParams{ID: q[0].ID, Status: "stopped"})
+		if err != nil {
+			slog.Error("couldn't close a request", "error", err)
+		}
+		return
+	}
+	if _, err := e.Chat.Update(ctx, m.ChannelID, reply, body, status); err != nil {
 		slog.Error("couldn't mark a reply as failed", "error", err)
 	}
-}
-
-type codingTool struct {
-	model.Tool
-	call func(context.Context, json.RawMessage) (string, bool)
+	if t, err := e.Chat.Q.GetTaskOfReply(ctx, reply); err == nil {
+		e.settle(ctx, t.ID)
+	}
 }
 
 // codingTool lets a bot whose role needs a coding agent propose a job on the
 // requester's own computer. It proposes and never starts one.
-func (e *Engine) codingTool(c *db.Channel, bot *db.Bot, user uuid.UUID, role *roles.Role, computers []db.Runner) *codingTool {
+func (e *Engine) codingTool(c *db.Channel, bot *db.Bot, user uuid.UUID, role *roles.Role, computers []db.Runner) *tool {
 	needs := false
 	for _, n := range role.Needs {
 		needs = needs || n == "coding_agent"
@@ -317,7 +444,7 @@ func (e *Engine) codingTool(c *db.Channel, bot *db.Bot, user uuid.UUID, role *ro
 		return nil
 	}
 	used := false
-	return &codingTool{
+	return &tool{
 		Tool: model.Tool{
 			Name:        "propose_coding_job",
 			Description: "Propose a coding job on the requester's own computer. They see the task and press Start. Use it when they ask for code to be written or changed.",

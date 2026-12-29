@@ -34,6 +34,10 @@ type Request struct {
 	OnText func(text string)
 	// CallTool runs a tool and returns what the model should read.
 	CallTool func(ctx context.Context, name string, input json.RawMessage) (result string, failed bool)
+	// Check runs before every round after the first. An error ends the reply.
+	Check func(ctx context.Context) error
+	// Used gets how many tokens each round took.
+	Used func(tokens int64)
 }
 
 type Model interface {
@@ -90,6 +94,9 @@ func statusProblem(provider string, status int) error {
 	}
 	return problem("%s refused the request (code %d). The server log has the details.", provider, status)
 }
+
+// guess is about how many tokens a text is, for services that don't say.
+func guess(chars int) int64 { return int64(chars)/4 + 1 }
 
 func join(a, b string) string {
 	if strings.TrimSpace(a) == "" {

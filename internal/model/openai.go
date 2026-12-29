@@ -37,8 +37,9 @@ func (c *compatible) Real() bool   { return true }
 
 func (c *compatible) Reply(ctx context.Context, r Request) (string, error) {
 	params := openai.ChatCompletionNewParams{
-		Model:    c.model,
-		Messages: []openai.ChatCompletionMessageParamUnion{openai.SystemMessage(r.System)},
+		Model:         c.model,
+		Messages:      []openai.ChatCompletionMessageParamUnion{openai.SystemMessage(r.System)},
+		StreamOptions: openai.ChatCompletionStreamOptionsParam{IncludeUsage: openai.Bool(true)},
 	}
 	for _, t := range r.Turns {
 		if t.Bot {
@@ -59,11 +60,22 @@ func (c *compatible) Reply(ctx context.Context, r Request) (string, error) {
 		}))
 	}
 	said := ""
-	for range maxRounds {
-		choice, err := c.stream(ctx, params, func(part string) { r.OnText(join(said, part)) })
+	for round := range maxRounds {
+		if round > 0 {
+			if err := r.Check(ctx); err != nil {
+				return said, err
+			}
+		}
+		choice, used, err := c.stream(ctx, params, func(part string) { r.OnText(join(said, part)) })
 		if err != nil {
 			return said, err
 		}
+		if used == 0 {
+			sent, _ := json.Marshal(params)
+			got, _ := json.Marshal(choice.Message)
+			used = guess(len(sent) + len(got))
+		}
+		r.Used(used)
 		if choice.Message.Content != "" {
 			said = join(said, choice.Message.Content)
 		}
@@ -85,7 +97,7 @@ func (c *compatible) Reply(ctx context.Context, r Request) (string, error) {
 	return join(said, tooMany), nil
 }
 
-func (c *compatible) stream(ctx context.Context, params openai.ChatCompletionNewParams, onText func(string)) (*openai.ChatCompletionChoice, error) {
+func (c *compatible) stream(ctx context.Context, params openai.ChatCompletionNewParams, onText func(string)) (*openai.ChatCompletionChoice, int64, error) {
 	stream := c.client.Chat.Completions.NewStreaming(ctx, params)
 	defer stream.Close()
 	acc := openai.ChatCompletionAccumulator{}
@@ -102,12 +114,12 @@ func (c *compatible) stream(ctx context.Context, params openai.ChatCompletionNew
 		var api *openai.Error
 		if errors.As(err, &api) {
 			slog.Error("The model service refused a request", "status", api.StatusCode, "error", err)
-			return nil, statusProblem("The model service", api.StatusCode)
+			return nil, 0, statusProblem("The model service", api.StatusCode)
 		}
-		return nil, err
+		return nil, 0, err
 	}
 	if len(acc.Choices) == 0 {
-		return nil, errors.New("the model sent an empty answer")
+		return nil, 0, errors.New("the model sent an empty answer")
 	}
-	return &acc.Choices[0], nil
+	return &acc.Choices[0], acc.Usage.TotalTokens, nil
 }

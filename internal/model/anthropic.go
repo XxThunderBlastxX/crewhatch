@@ -48,11 +48,18 @@ func (c *claude) Reply(ctx context.Context, r Request) (string, error) {
 		}})
 	}
 	said := ""
-	for range maxRounds {
+	for round := range maxRounds {
+		if round > 0 {
+			if err := r.Check(ctx); err != nil {
+				return said, err
+			}
+		}
 		msg, text, err := c.stream(ctx, params, func(part string) { r.OnText(join(said, part)) })
 		if err != nil {
 			return said, err
 		}
+		u := msg.Usage
+		r.Used(u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens + u.OutputTokens)
 		if text != "" {
 			said = join(said, text)
 		}

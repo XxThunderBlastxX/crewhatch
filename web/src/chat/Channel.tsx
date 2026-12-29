@@ -8,6 +8,7 @@ import { ActionCard } from "./ActionCard";
 import { Composer } from "./Composer";
 import { JobCard } from "./JobCard";
 import { JobDialog } from "./JobDialog";
+import { RequestCard, Saved, TaskLine } from "./RequestCard";
 import { Text } from "./Text";
 import { useTeam } from "./context";
 import { BotInfo, Computers } from "./dialogs";
@@ -81,6 +82,7 @@ export function ChannelView({ channel, onMenu }: { channel: Channel; onMenu: () 
         {dm?.bot && <Button onClick={() => setDialog("bot")}>{{ ready: "Skills and tools", needs_setup: "Set up tools", limited: "Fix tools" }[dm.bot.state]}</Button>}
       </header>
       {!w.model.real && <p className="border-b bg-leaf-wash px-3 py-2 text-sm sm:px-5">No AI model is connected to this server, so teammates give a fixed reply. Coding jobs still work.</p>}
+      {w.warnings.map((x) => <p key={x} role="status" className="border-b bg-leaf-wash px-3 py-2 text-sm sm:px-5">{x} You can change it under Usage and limits.</p>)}
 
       <div className="relative min-h-0 flex-1">
         <div
@@ -138,7 +140,7 @@ function Row({ m, before }: { m: Message; before?: Message }) {
   const at = new Date(m.created_at);
   const newDay = !before || new Date(before.created_at).toDateString() !== at.toDateString();
   // Two bots may both have no owner left, so compare both ids.
-  const follows = !newDay && before && before.user_id === m.user_id && before.bot_id === m.bot_id && !m.job && !m.action && +at - +new Date(before.created_at) < 5 * 60_000;
+  const follows = !newDay && before && before.user_id === m.user_id && before.bot_id === m.bot_id && !m.job && !m.action && !m.request && +at - +new Date(before.created_at) < 5 * 60_000;
   const b = bot(m.bot_id);
   const name = b?.name ?? person(m.user_id)?.name ?? "Someone who left";
   return (
@@ -153,7 +155,9 @@ function Row({ m, before }: { m: Message; before?: Message }) {
               <time dateTime={m.created_at} title={at.toLocaleString()} className="text-sm text-soft">{clock.format(at)}</time>
             </p>
           )}
-          {m.job ? <JobCard job={m.job} /> : m.action ? <ActionCard action={m.action} /> : <Body m={m} />}
+          {m.job ? <JobCard job={m.job} /> : m.action ? <ActionCard action={m.action} /> : m.request ? <RequestCard m={m} request={m.request} /> : <Body m={m} />}
+          {m.task && <TaskLine task={m.task} />}
+          {m.notes && <Saved notes={m.notes} />}
         </div>
       </div>
     </>

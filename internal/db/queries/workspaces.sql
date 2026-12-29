@@ -19,12 +19,34 @@ SELECT * FROM members WHERE workspace_id = $1 AND user_id = $2;
 SELECT u.id, u.name, m.role FROM members m JOIN users u ON u.id = m.user_id
 WHERE m.workspace_id = $1 ORDER BY m.joined_at, u.name;
 
+-- name: ListMembersForGuest :many
+-- The people a guest shares a channel with.
+SELECT u.id, u.name, m.role FROM members m JOIN users u ON u.id = m.user_id
+WHERE m.workspace_id = @workspace_id AND (m.user_id = @guest_id OR EXISTS (
+    SELECT 1 FROM channel_viewers g JOIN channel_viewers v ON v.channel_id = g.channel_id
+    WHERE g.workspace_id = @workspace_id AND g.user_id = @guest_id AND v.user_id = m.user_id))
+ORDER BY m.joined_at, u.name;
+
+-- name: PromoteGuest :exec
+UPDATE members SET role = $3 WHERE workspace_id = $1 AND user_id = $2 AND role = 'guest';
+
+-- name: LeaveChannels :exec
+-- Coming back to the team later doesn't open the old private channels.
+DELETE FROM channel_users cu USING channels c
+WHERE c.id = cu.channel_id AND c.kind = 'channel' AND c.workspace_id = $1 AND cu.user_id = $2;
+
+-- name: CloseHostless :exec
+-- Guests don't stay behind in a private channel that nobody on the team can open.
+DELETE FROM channel_users cu USING channels c
+WHERE c.id = cu.channel_id AND c.private AND c.workspace_id = $1
+    AND NOT EXISTS (SELECT 1 FROM channel_viewers v WHERE v.channel_id = c.id AND v.role <> 'guest');
+
 -- name: RemoveMember :execrows
 DELETE FROM members WHERE workspace_id = $1 AND user_id = $2 AND role <> 'owner';
 
 -- name: CreateInvite :one
-INSERT INTO invites (workspace_id, token_hash, role, created_by, max_uses, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6) RETURNING *;
+INSERT INTO invites (workspace_id, token_hash, role, created_by, max_uses, expires_at, channel_ids)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *;
 
 -- name: GetInvite :one
 SELECT i.*, w.name AS workspace_name, u.name AS inviter_name

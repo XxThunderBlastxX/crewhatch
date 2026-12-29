@@ -132,6 +132,12 @@ func (s *Server) myNote(c *gin.Context) (*db.Note, bool) {
 		fail(c, err)
 		return nil, false
 	}
+	if n.Level == "channel" { // only for people in that channel, admins too
+		if _, err := s.Chat.Visible(c, me(c).ID, *n.ChannelID); err != nil {
+			fail(c, err)
+			return nil, false
+		}
+	}
 	if n.UserID != me(c).ID {
 		if n.Level == "private" {
 			refuse(c, 404, "Not found.")

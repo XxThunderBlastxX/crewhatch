@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Bell, Bookmark, Gauge, Hash, Laptop, ListChecks, LogOut, Plus, Search as Glass, UserPlus } from "lucide-react";
+import { Bell, Bookmark, Gauge, Hash, Laptop, Lock, ListChecks, LogOut, Plus, Search as Glass, UserPlus } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { call, type Channel } from "../api";
 import { Egg, Face } from "../ui";
@@ -8,9 +8,10 @@ import { ActivityLog } from "./ActivityLog";
 import { Inbox } from "./Inbox";
 import { Limits } from "./Limits";
 import { Memory } from "./Memory";
+import { TeamPeople } from "./People";
 import { Search } from "./Search";
 import { useNotices } from "./notices";
-import { AddBot, Computers, Invite, NewChannel } from "./dialogs";
+import { AddBot, Computers, NewChannel } from "./dialogs";
 
 function Section({ title, add, children }: { title: string; add?: { label: string; go: () => void }; children: ReactNode }) {
   return (
@@ -22,6 +23,10 @@ function Section({ title, add, children }: { title: string; add?: { label: strin
       <ul className="mt-1 space-y-px">{children}</ul>
     </section>
   );
+}
+
+function Plain({ icon, name, note }: { icon: ReactNode; name: string; note?: string }) {
+  return <li className="flex items-center gap-2.5 px-2 py-1.5"><span className="grid w-6 shrink-0 place-items-center">{icon}</span><span className="truncate">{name}</span>{note && <span className="text-sm text-soft">{note}</span>}</li>;
 }
 
 function Row({ active, unread, onClick, icon, name, end }: { active: boolean; unread?: boolean; onClick: () => void; icon: ReactNode; name: string; end?: ReactNode }) {
@@ -41,7 +46,7 @@ function Row({ active, unread, onClick, icon, name, end }: { active: boolean; un
 }
 
 export function Sidebar({ current, open, onClose, onOpen }: { current: string; open: boolean; onClose: () => void; onOpen: (channel: string) => void }) {
-  const { w, me, role, admin, other } = useTeam();
+  const { w, me, role, admin, other, guest } = useTeam();
   const qc = useQueryClient();
   const [dialog, setDialog] = useState<"channel" | "bot" | "invite" | "computers" | "activity" | "memory" | "limits" | "search" | "inbox" | null>(null);
   const notices = useNotices(w.id).data?.unread ?? 0;
@@ -79,34 +84,36 @@ export function Sidebar({ current, open, onClose, onOpen }: { current: string; o
             <Row active={false} onClick={() => setDialog("search")} icon={<Glass size={17} />} name="Search" />
             <Row active={false} onClick={() => setDialog("inbox")} icon={<Bell size={17} />} name="Notifications" end={notices > 0 && <span className="rounded-full bg-leaf px-2 text-sm font-semibold text-paper">{notices > 99 ? "99+" : notices}<span className="sr-only"> unread</span></span>} />
           </ul>
-          <Section title="Channels" add={{ label: "New channel", go: () => setDialog("channel") }}>
+          <Section title="Channels" add={guest ? undefined : { label: "New channel", go: () => setDialog("channel") }}>
             {w.channels.filter((c) => c.kind === "channel").map((c) => (
-              <Row key={c.id} active={c.id === current} unread={unread(c)} onClick={() => { onOpen(c.id); onClose(); }} icon={<Hash size={17} />} name={c.name} />
+              <Row key={c.id} active={c.id === current} unread={unread(c)} onClick={() => { onOpen(c.id); onClose(); }} icon={c.private ? <Lock size={15} aria-label="Private channel" /> : <Hash size={17} />} name={c.name} />
             ))}
           </Section>
           <Section title="AI teammates" add={admin ? { label: "Add an AI teammate", go: () => setDialog("bot") } : undefined}>
             {w.bots.map((b) => {
               const c = withBot(b.id);
+              if (guest) return <Plain key={b.id} icon={<Egg color={role(b)?.color ?? ""} size={26} />} name={b.name} />;
               return <Row key={b.id} active={c?.id === current} unread={unread(c)} onClick={() => dm.mutate({ bot_id: b.id })} icon={<Egg color={role(b)?.color ?? ""} size={26} />} name={b.name} />;
             })}
           </Section>
-          <Section title="People" add={admin ? { label: "Invite people", go: () => setDialog("invite") } : undefined}>
+          <Section title="People" add={admin ? { label: "People and invites", go: () => setDialog("invite") } : undefined}>
             {w.members.map((m) => {
               const c = withPerson(m.id);
               const icon = <span className="relative"><Face name={m.name} size={24} />{m.online && <span className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border-2 border-nest bg-leaf"><span className="sr-only">online</span></span>}</span>;
-              return m.id === me.id
-                ? <li key={m.id} className="flex items-center gap-2.5 px-2 py-1.5"><span className="grid w-6 place-items-center">{icon}</span><span className="truncate">{m.name}</span><span className="text-sm text-soft">you</span></li>
+              // Guests have no private chats, on either side.
+              return m.id === me.id || guest || m.role === "guest"
+                ? <Plain key={m.id} icon={icon} name={m.name} note={m.id === me.id ? "you" : m.role === "guest" ? "guest" : ""} />
                 : <Row key={m.id} active={c?.id === current} unread={unread(c)} onClick={() => dm.mutate({ user_id: m.id })} icon={icon} name={m.name} />;
             })}
           </Section>
         </div>
         <div className="border-t p-2">
-          <button type="button" onClick={() => setDialog("computers")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line">
+          {!guest && <><button type="button" onClick={() => setDialog("computers")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line">
             <Laptop size={18} className={online ? "text-leaf" : "text-soft"} />
             {w.runners.length ? (online ? "Your computer is connected" : "Your computer is offline") : "Connect a computer"}
           </button>
-          <button type="button" onClick={() => setDialog("memory")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><Bookmark size={18} className="text-soft" />Team memory</button>
-          {admin && <button type="button" onClick={() => setDialog("invite")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><UserPlus size={18} className="text-soft" />Invite people</button>}
+          <button type="button" onClick={() => setDialog("memory")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><Bookmark size={18} className="text-soft" />Team memory</button></>}
+          {admin && <button type="button" onClick={() => setDialog("invite")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><UserPlus size={18} className="text-soft" />People and invites</button>}
           {admin && <button type="button" onClick={() => setDialog("activity")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><ListChecks size={18} className="text-soft" />Tool activity</button>}
           {admin && <button type="button" onClick={() => setDialog("limits")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><Gauge size={18} className="text-soft" />Usage and limits</button>}
           <button type="button" onClick={() => out.mutate()} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><LogOut size={18} className="text-soft" />Sign out</button>
@@ -114,7 +121,7 @@ export function Sidebar({ current, open, onClose, onOpen }: { current: string; o
       </nav>
       {dialog === "channel" && <NewChannel onClose={() => setDialog(null)} onMade={onOpen} />}
       {dialog === "bot" && <AddBot onClose={() => setDialog(null)} />}
-      {dialog === "invite" && <Invite onClose={() => setDialog(null)} />}
+      {dialog === "invite" && <TeamPeople onClose={() => setDialog(null)} />}
       {dialog === "activity" && <ActivityLog onClose={() => setDialog(null)} />}
       {dialog === "search" && <Search current={current} onClose={() => setDialog(null)} />}
       {dialog === "inbox" && <Inbox onClose={() => setDialog(null)} />}

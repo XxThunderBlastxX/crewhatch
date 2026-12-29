@@ -3,14 +3,17 @@ package bots
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/crewhatch/crewhatch/internal/db"
 	"github.com/crewhatch/crewhatch/internal/model"
+	"github.com/crewhatch/crewhatch/internal/tools"
 )
 
 const (
@@ -26,7 +29,8 @@ func (e *Engine) private(category string) bool {
 
 // levels returns where a bot may save a note in this turn. What is said in a
 // private chat stays with that person. Bots that work with private records, and
-// tasks that read some, never write to the team's memory.
+// tasks that read some, never write to the team's memory. What is said in a
+// private channel stays there, and a guest can't teach bots things for others.
 func (e *Engine) levels(ctx context.Context, r *run) ([]string, error) {
 	if r.channel.Kind == "dm" {
 		return []string{"private"}, nil
@@ -40,6 +44,11 @@ func (e *Engine) levels(ctx context.Context, r *run) ([]string, error) {
 			return nil, nil
 		}
 	}
+	if guest, err := e.guest(ctx, r.channel.WorkspaceID, r.task.RequestedBy); err != nil {
+		return nil, err
+	} else if guest || r.channel.Private {
+		return []string{"channel"}, nil
+	}
 	return []string{"team", "channel", "role"}, nil
 }
 
@@ -50,6 +59,8 @@ func (e *Engine) rememberTool(r *run, s *scene) *tool {
 	about := "Save a short fact for later: a decision, a preference or how the team works. Use it when someone asks you to remember something, or when a decision will clearly matter again. Never save passwords, keys, or anyone's pay, health, contracts or other HR, finance or legal facts."
 	if r.channel.Kind == "dm" {
 		about += " This is a private chat, so only this person gets it back, and only in their private chats."
+	} else if len(s.levels) == 1 {
+		about += " It is kept for this channel only."
 	} else {
 		about += ` Use "team" for what everyone's work needs, "channel" for what matters only in this channel, and "role" for what matters only to you.`
 	}
@@ -133,8 +144,21 @@ func told(notes []db.Note) string {
 	return b.String()
 }
 
+// guest says whether to treat someone as an outsider. So is a person who left.
+func (e *Engine) guest(ctx context.Context, workspace, user uuid.UUID) (bool, error) {
+	m, err := e.Chat.Q.GetMember(ctx, db.GetMemberParams{WorkspaceID: workspace, UserID: user})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	return m.Role == tools.Guest, err
+}
+
 func (e *Engine) memory(ctx context.Context, c *db.Channel, bot *db.Bot, user uuid.UUID) ([]db.Note, error) {
+	guest, err := e.guest(ctx, c.WorkspaceID, user)
+	if err != nil {
+		return nil, err
+	}
 	return e.Chat.Q.ListNotesForTurn(ctx, db.ListNotesForTurnParams{
-		WorkspaceID: c.WorkspaceID, ChannelID: &c.ID, BotID: &bot.ID, UserID: user, InPrivate: c.Kind == "dm",
+		WorkspaceID: c.WorkspaceID, ChannelID: &c.ID, BotID: &bot.ID, UserID: user, InPrivate: c.Kind == "dm", ForGuest: guest,
 	})
 }

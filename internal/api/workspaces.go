@@ -205,7 +205,16 @@ func (s *Server) showWorkspace(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	guest := member(c).Role == tools.Guest
 	people, err := s.Q.ListMembers(c, id)
+	if guest {
+		var near []db.ListMembersForGuestRow
+		near, err = s.Q.ListMembersForGuest(c, db.ListMembersForGuestParams{WorkspaceID: id, GuestID: me(c).ID})
+		people = nil
+		for _, p := range near {
+			people = append(people, db.ListMembersRow(p))
+		}
+	}
 	if err != nil {
 		fail(c, err)
 		return
@@ -219,6 +228,11 @@ func (s *Server) showWorkspace(c *gin.Context) {
 	if err != nil {
 		fail(c, err)
 		return
+	}
+	if guest { // what the team connected isn't theirs to know
+		for i := range crew {
+			crew[i].Tools, crew[i].State = []toolView{}, "ready"
+		}
 	}
 	channels, err := s.Q.ListVisibleChannels(c, db.ListVisibleChannelsParams{WorkspaceID: id, UserID: me(c).ID})
 	if err != nil {
@@ -262,18 +276,41 @@ func (s *Server) changed(workspace uuid.UUID) {
 }
 
 func (s *Server) createInvite(c *gin.Context) {
-	var in struct{ Role string }
+	var in struct {
+		Role       string      `json:"role"`
+		ChannelIDs []uuid.UUID `json:"channel_ids"` // for a guest
+	}
 	if !read(c, &in) {
 		return
 	}
-	if in.Role != "member" && in.Role != "admin" {
-		refuse(c, 400, "Invite someone as a member or an admin.")
+	uses, where := int32(25), []uuid.UUID{}
+	switch in.Role {
+	case "member", "admin":
+	case tools.Guest:
+		uses, where = 1, in.ChannelIDs
+		if len(where) == 0 || len(where) > 100 {
+			refuse(c, 400, "Pick at least one channel for the guest.")
+			return
+		}
+		for _, id := range where {
+			ch, err := s.Chat.Visible(c, me(c).ID, id)
+			if err != nil {
+				fail(c, err)
+				return
+			}
+			if ch.WorkspaceID != member(c).WorkspaceID || ch.Kind != "channel" {
+				refuse(c, 400, "Pick channels of this team.")
+				return
+			}
+		}
+	default:
+		refuse(c, 400, "Invite someone as a member, an admin or a guest.")
 		return
 	}
 	token, hash := auth.NewToken()
 	i, err := s.Q.CreateInvite(c, db.CreateInviteParams{
 		WorkspaceID: member(c).WorkspaceID, TokenHash: hash, Role: in.Role, CreatedBy: me(c).ID,
-		MaxUses: 25, ExpiresAt: time.Now().Add(7 * 24 * time.Hour),
+		MaxUses: uses, ExpiresAt: time.Now().Add(7 * 24 * time.Hour), ChannelIds: where,
 	})
 	if err != nil {
 		fail(c, err)
@@ -295,7 +332,7 @@ func (s *Server) showInvite(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	c.JSON(200, gin.H{"workspace": i.WorkspaceName, "invited_by": i.InviterName})
+	c.JSON(200, gin.H{"workspace": i.WorkspaceName, "invited_by": i.InviterName, "role": i.Role})
 }
 
 func (s *Server) acceptInvite(c *gin.Context) {
@@ -309,7 +346,13 @@ func (s *Server) acceptInvite(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	if _, err := s.Q.GetMember(c, db.GetMemberParams{WorkspaceID: i.WorkspaceID, UserID: me(c).ID}); err == nil {
+	m, err := s.Q.GetMember(c, db.GetMemberParams{WorkspaceID: i.WorkspaceID, UserID: me(c).ID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		fail(c, err)
+		return
+	}
+	// A guest can use another invite, for more channels or to join the team.
+	if err == nil && m.Role != tools.Guest {
 		c.JSON(200, gin.H{"id": i.WorkspaceID}) // already in, so don't use up a place
 		return
 	}
@@ -319,8 +362,22 @@ func (s *Server) acceptInvite(c *gin.Context) {
 		if err != nil {
 			return err
 		}
-		return q.AddMember(c, db.AddMemberParams{WorkspaceID: used.WorkspaceID, UserID: me(c).ID, Role: used.Role})
+		if err := q.AddMember(c, db.AddMemberParams{WorkspaceID: used.WorkspaceID, UserID: me(c).ID, Role: used.Role}); err != nil {
+			return err
+		}
+		if used.Role != tools.Guest {
+			return q.PromoteGuest(c, db.PromoteGuestParams{WorkspaceID: used.WorkspaceID, UserID: me(c).ID, Role: used.Role})
+		}
+		n, err := q.AddInvitedGuest(c, db.AddInvitedGuestParams{InviteID: used.ID, GuestID: me(c).ID})
+		if err == nil && n == 0 { // whoever sent it has left those channels since
+			err = pgx.ErrNoRows
+		}
+		return err
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		refuse(c, 404, "This invite has expired or was used up. Ask for a new one.")
+		return
+	}
 	if err != nil {
 		fail(c, err)
 		return
@@ -344,7 +401,17 @@ func (s *Server) removeMember(c *gin.Context) {
 		refuse(c, 403, "Only the owner can remove an admin, and the owner can't be removed.")
 		return
 	}
-	if _, err := s.Q.RemoveMember(c, db.RemoveMemberParams{WorkspaceID: w, UserID: id}); err != nil {
+	err = pgx.BeginFunc(c, s.Chat.Pool, func(tx pgx.Tx) error {
+		q := s.Q.WithTx(tx)
+		if err := q.LeaveChannels(c, db.LeaveChannelsParams{WorkspaceID: w, UserID: id}); err != nil {
+			return err
+		}
+		if _, err := q.RemoveMember(c, db.RemoveMemberParams{WorkspaceID: w, UserID: id}); err != nil {
+			return err
+		}
+		return q.CloseHostless(c, w)
+	})
+	if err != nil {
 		fail(c, err)
 		return
 	}
@@ -382,7 +449,12 @@ func (s *Server) addBot(c *gin.Context) {
 var channelName = regexp.MustCompile(`^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N}_-]{0,39}$`)
 
 func (s *Server) createChannel(c *gin.Context) {
-	var in struct{ Name, Topic string }
+	var in struct {
+		Name    string      `json:"name"`
+		Topic   string      `json:"topic"`
+		Private bool        `json:"private"`
+		UserIDs []uuid.UUID `json:"user_ids"` // who to bring in, besides yourself
+	}
 	if !read(c, &in) {
 		return
 	}
@@ -396,8 +468,37 @@ func (s *Server) createChannel(c *gin.Context) {
 		return
 	}
 	id := me(c).ID
-	ch, err := s.Q.CreateChannel(c, db.CreateChannelParams{WorkspaceID: member(c).WorkspaceID, Name: in.Name, Topic: in.Topic, CreatedBy: &id})
-	if taken(err) {
+	if !s.mayAdd(c, member(c), in.Private, in.UserIDs) {
+		return
+	}
+	used, err := s.nameInUse(c, member(c).WorkspaceID, in.Name)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	var ch db.Channel
+	if !used {
+		err = pgx.BeginFunc(c, s.Chat.Pool, func(tx pgx.Tx) error {
+			q := s.Q.WithTx(tx)
+			var err error
+			if ch, err = q.CreateChannel(c, db.CreateChannelParams{
+				WorkspaceID: member(c).WorkspaceID, Name: in.Name, Topic: in.Topic, CreatedBy: &id, Private: in.Private,
+			}); err != nil {
+				return err
+			}
+			users := in.UserIDs
+			if in.Private {
+				users = append(users, id)
+			}
+			for _, u := range users {
+				if err := q.AddChannelUser(c, db.AddChannelUserParams{ChannelID: ch.ID, UserID: u}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	if used || taken(err) {
 		refuse(c, 409, "There is already a channel with that name.")
 		return
 	}
@@ -429,8 +530,11 @@ func (s *Server) openDM(c *gin.Context) {
 		}
 		key = "bot:" + b.ID.String() + ":" + my.String()
 	case in.UserID != nil && in.BotID == nil && *in.UserID != my:
-		if _, err := s.Q.GetMember(c, db.GetMemberParams{WorkspaceID: w, UserID: *in.UserID}); err != nil {
+		if other, err := s.Q.GetMember(c, db.GetMemberParams{WorkspaceID: w, UserID: *in.UserID}); err != nil {
 			fail(c, err)
+			return
+		} else if other.Role == tools.Guest {
+			refuse(c, 400, "Guests have no private chats. Make a private channel with them instead.")
 			return
 		}
 		users = append(users, *in.UserID)

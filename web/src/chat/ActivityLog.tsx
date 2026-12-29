@@ -16,7 +16,7 @@ export function ActivityLog({ onClose }: { onClose: () => void }) {
   const list = q.data?.pages.flatMap((p) => p.activity) ?? [];
   return (
     <Dialog title="Tool activity" onClose={onClose} wide>
-      <p className="text-soft">Every time an AI teammate used a tool. What people ask in a private chat stays private, so for those you only see which tool was used.</p>
+      <p className="text-soft">Every time an AI teammate used a tool. For private chats and channels you aren't in, you only see which tool was used.</p>
       <Problem>{q.error && said(q.error)}</Problem>
       {q.isSuccess && !list.length && <p className="mt-4">No tool has been used yet.</p>}
       {list.length > 0 && (
@@ -27,7 +27,7 @@ export function ActivityLog({ onClose }: { onClose: () => void }) {
                 <b className="first-letter:uppercase">{(a.title || a.tool.replaceAll("_", " ")).split("\n")[0]}</b>
                 <span className={`text-sm ${a.status === "failed" ? "text-alarm" : "text-soft"}`}>{actionWords[a.status]}, {when.format(new Date(a.at))}</span>
               </p>
-              <p className="text-sm text-soft">{a.bot} in {a.source}, asked by {a.asked_by}{a.private && " in a private chat"}{a.decided_by && `, ${a.status === "declined" ? "declined" : "approved"} by ${a.decided_by}`}</p>
+              <p className="text-sm text-soft">{a.bot} in {a.source}, asked by {a.asked_by}{a.private && " somewhere private"}{a.decided_by && `, ${a.status === "declined" ? "declined" : "approved"} by ${a.decided_by}`}</p>
               {a.title.includes("\n") && <p className="mt-1 text-sm">{a.title.split("\n").slice(1).join(", ")}</p>}
               {a.status === "failed" && a.result && <p className="mt-1 line-clamp-3 text-sm text-alarm">{a.result}</p>}
             </li>

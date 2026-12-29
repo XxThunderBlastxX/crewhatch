@@ -28,6 +28,18 @@ func (q *Queries) AddMember(ctx context.Context, arg AddMemberParams) error {
 	return err
 }
 
+const closeHostless = `-- name: CloseHostless :exec
+DELETE FROM channel_users cu USING channels c
+WHERE c.id = cu.channel_id AND c.private AND c.workspace_id = $1
+    AND NOT EXISTS (SELECT 1 FROM channel_viewers v WHERE v.channel_id = c.id AND v.role <> 'guest')
+`
+
+// Guests don't stay behind in a private channel that nobody on the team can open.
+func (q *Queries) CloseHostless(ctx context.Context, workspaceID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, closeHostless, workspaceID)
+	return err
+}
+
 const createBot = `-- name: CreateBot :one
 INSERT INTO bots (workspace_id, role_id, name, handle) VALUES ($1, $2, $3, $4) RETURNING id, workspace_id, role_id, name, handle, created_at
 `
@@ -59,17 +71,18 @@ func (q *Queries) CreateBot(ctx context.Context, arg CreateBotParams) (Bot, erro
 }
 
 const createInvite = `-- name: CreateInvite :one
-INSERT INTO invites (workspace_id, token_hash, role, created_by, max_uses, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, workspace_id, token_hash, role, created_by, max_uses, uses, expires_at, created_at
+INSERT INTO invites (workspace_id, token_hash, role, created_by, max_uses, expires_at, channel_ids)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, workspace_id, token_hash, role, created_by, max_uses, uses, expires_at, created_at, channel_ids
 `
 
 type CreateInviteParams struct {
-	WorkspaceID uuid.UUID `json:"workspace_id"`
-	TokenHash   []byte    `json:"token_hash"`
-	Role        string    `json:"role"`
-	CreatedBy   uuid.UUID `json:"created_by"`
-	MaxUses     int32     `json:"max_uses"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	WorkspaceID uuid.UUID   `json:"workspace_id"`
+	TokenHash   []byte      `json:"token_hash"`
+	Role        string      `json:"role"`
+	CreatedBy   uuid.UUID   `json:"created_by"`
+	MaxUses     int32       `json:"max_uses"`
+	ExpiresAt   time.Time   `json:"expires_at"`
+	ChannelIds  []uuid.UUID `json:"channel_ids"`
 }
 
 func (q *Queries) CreateInvite(ctx context.Context, arg CreateInviteParams) (Invite, error) {
@@ -80,6 +93,7 @@ func (q *Queries) CreateInvite(ctx context.Context, arg CreateInviteParams) (Inv
 		arg.CreatedBy,
 		arg.MaxUses,
 		arg.ExpiresAt,
+		arg.ChannelIds,
 	)
 	var i Invite
 	err := row.Scan(
@@ -92,6 +106,7 @@ func (q *Queries) CreateInvite(ctx context.Context, arg CreateInviteParams) (Inv
 		&i.Uses,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.ChannelIds,
 	)
 	return i, err
 }
@@ -136,23 +151,24 @@ func (q *Queries) GetBot(ctx context.Context, id uuid.UUID) (Bot, error) {
 }
 
 const getInvite = `-- name: GetInvite :one
-SELECT i.id, i.workspace_id, i.token_hash, i.role, i.created_by, i.max_uses, i.uses, i.expires_at, i.created_at, w.name AS workspace_name, u.name AS inviter_name
+SELECT i.id, i.workspace_id, i.token_hash, i.role, i.created_by, i.max_uses, i.uses, i.expires_at, i.created_at, i.channel_ids, w.name AS workspace_name, u.name AS inviter_name
 FROM invites i JOIN workspaces w ON w.id = i.workspace_id JOIN users u ON u.id = i.created_by
 WHERE i.token_hash = $1 AND i.expires_at > now() AND i.uses < i.max_uses
 `
 
 type GetInviteRow struct {
-	ID            uuid.UUID `json:"id"`
-	WorkspaceID   uuid.UUID `json:"workspace_id"`
-	TokenHash     []byte    `json:"token_hash"`
-	Role          string    `json:"role"`
-	CreatedBy     uuid.UUID `json:"created_by"`
-	MaxUses       int32     `json:"max_uses"`
-	Uses          int32     `json:"uses"`
-	ExpiresAt     time.Time `json:"expires_at"`
-	CreatedAt     time.Time `json:"created_at"`
-	WorkspaceName string    `json:"workspace_name"`
-	InviterName   string    `json:"inviter_name"`
+	ID            uuid.UUID   `json:"id"`
+	WorkspaceID   uuid.UUID   `json:"workspace_id"`
+	TokenHash     []byte      `json:"token_hash"`
+	Role          string      `json:"role"`
+	CreatedBy     uuid.UUID   `json:"created_by"`
+	MaxUses       int32       `json:"max_uses"`
+	Uses          int32       `json:"uses"`
+	ExpiresAt     time.Time   `json:"expires_at"`
+	CreatedAt     time.Time   `json:"created_at"`
+	ChannelIds    []uuid.UUID `json:"channel_ids"`
+	WorkspaceName string      `json:"workspace_name"`
+	InviterName   string      `json:"inviter_name"`
 }
 
 func (q *Queries) GetInvite(ctx context.Context, tokenHash []byte) (GetInviteRow, error) {
@@ -168,6 +184,7 @@ func (q *Queries) GetInvite(ctx context.Context, tokenHash []byte) (GetInviteRow
 		&i.Uses,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.ChannelIds,
 		&i.WorkspaceName,
 		&i.InviterName,
 	)
@@ -209,6 +226,22 @@ func (q *Queries) GetWorkspace(ctx context.Context, id uuid.UUID) (Workspace, er
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const leaveChannels = `-- name: LeaveChannels :exec
+DELETE FROM channel_users cu USING channels c
+WHERE c.id = cu.channel_id AND c.kind = 'channel' AND c.workspace_id = $1 AND cu.user_id = $2
+`
+
+type LeaveChannelsParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+}
+
+// Coming back to the team later doesn't open the old private channels.
+func (q *Queries) LeaveChannels(ctx context.Context, arg LeaveChannelsParams) error {
+	_, err := q.db.Exec(ctx, leaveChannels, arg.WorkspaceID, arg.UserID)
+	return err
 }
 
 const listBotTools = `-- name: ListBotTools :many
@@ -305,6 +338,46 @@ func (q *Queries) ListMembers(ctx context.Context, workspaceID uuid.UUID) ([]Lis
 	return items, nil
 }
 
+const listMembersForGuest = `-- name: ListMembersForGuest :many
+SELECT u.id, u.name, m.role FROM members m JOIN users u ON u.id = m.user_id
+WHERE m.workspace_id = $1 AND (m.user_id = $2 OR EXISTS (
+    SELECT 1 FROM channel_viewers g JOIN channel_viewers v ON v.channel_id = g.channel_id
+    WHERE g.workspace_id = $1 AND g.user_id = $2 AND v.user_id = m.user_id))
+ORDER BY m.joined_at, u.name
+`
+
+type ListMembersForGuestParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	GuestID     uuid.UUID `json:"guest_id"`
+}
+
+type ListMembersForGuestRow struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+	Role string    `json:"role"`
+}
+
+// The people a guest shares a channel with.
+func (q *Queries) ListMembersForGuest(ctx context.Context, arg ListMembersForGuestParams) ([]ListMembersForGuestRow, error) {
+	rows, err := q.db.Query(ctx, listMembersForGuest, arg.WorkspaceID, arg.GuestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMembersForGuestRow{}
+	for rows.Next() {
+		var i ListMembersForGuestRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Role); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWorkspacesForUser = `-- name: ListWorkspacesForUser :many
 SELECT w.id, w.name, m.role FROM workspaces w JOIN members m ON m.workspace_id = w.id
 WHERE m.user_id = $1 ORDER BY w.created_at
@@ -334,6 +407,21 @@ func (q *Queries) ListWorkspacesForUser(ctx context.Context, userID uuid.UUID) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const promoteGuest = `-- name: PromoteGuest :exec
+UPDATE members SET role = $3 WHERE workspace_id = $1 AND user_id = $2 AND role = 'guest'
+`
+
+type PromoteGuestParams struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	Role        string    `json:"role"`
+}
+
+func (q *Queries) PromoteGuest(ctx context.Context, arg PromoteGuestParams) error {
+	_, err := q.db.Exec(ctx, promoteGuest, arg.WorkspaceID, arg.UserID, arg.Role)
+	return err
 }
 
 const removeMember = `-- name: RemoveMember :execrows
@@ -381,7 +469,7 @@ func (q *Queries) SetBotTool(ctx context.Context, arg SetBotToolParams) error {
 
 const useInvite = `-- name: UseInvite :one
 UPDATE invites SET uses = uses + 1
-WHERE token_hash = $1 AND expires_at > now() AND uses < max_uses RETURNING id, workspace_id, token_hash, role, created_by, max_uses, uses, expires_at, created_at
+WHERE token_hash = $1 AND expires_at > now() AND uses < max_uses RETURNING id, workspace_id, token_hash, role, created_by, max_uses, uses, expires_at, created_at, channel_ids
 `
 
 func (q *Queries) UseInvite(ctx context.Context, tokenHash []byte) (Invite, error) {
@@ -397,6 +485,7 @@ func (q *Queries) UseInvite(ctx context.Context, tokenHash []byte) (Invite, erro
 		&i.Uses,
 		&i.ExpiresAt,
 		&i.CreatedAt,
+		&i.ChannelIds,
 	)
 	return i, err
 }

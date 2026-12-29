@@ -65,7 +65,7 @@
 .mention { color: var(--leaf); background: var(--leaf-wash); border-radius: 5px; padding: 0 0.25em; font-weight: 600; }
 
 .editor { max-height: 40vh; overflow-y: auto; padding: 11px 14px; outline: none; overflow-wrap: anywhere; }
-.editor p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; color: var(--soft); pointer-events: none; }
+.editor p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; width: 100%; margin-right: -100%; height: 1lh; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--soft); pointer-events: none; }
 
 .cap { transform-origin: 78% 60%; transition: transform 0.35s cubic-bezier(0.3, 1.5, 0.5, 1); }
 .hatched .cap { transform: translate(3px, -9px) rotate(14deg); }

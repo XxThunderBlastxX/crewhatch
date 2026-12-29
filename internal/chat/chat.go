@@ -219,29 +219,18 @@ func (s *Service) Views(ctx context.Context, list []db.Message) ([]Message, erro
 
 // Publish sends an event to everyone who may see the channel.
 func (s *Service) Publish(ctx context.Context, channel uuid.UUID, kind string, data any) {
-	c, users, err := s.audience(ctx, channel)
+	c, err := s.Q.GetChannel(ctx, channel)
 	if err != nil {
 		return
 	}
-	s.Hub.Publish(c.WorkspaceID, users, hub.Event{Type: kind, Data: data})
-}
-
-func (s *Service) audience(ctx context.Context, channel uuid.UUID) (*db.Channel, []uuid.UUID, error) {
-	c, err := s.Q.GetChannel(ctx, channel)
+	users, err := s.Q.ListChannelViewers(ctx, channel)
 	if err != nil {
-		return nil, nil, err
-	}
-	if c.Kind == "channel" {
-		return &c, nil, nil
-	}
-	users, err := s.Q.ListChannelUsers(ctx, channel)
-	if err != nil {
-		return nil, nil, err
+		return
 	}
 	if users == nil { // nil would mean everyone
 		users = []uuid.UUID{}
 	}
-	return &c, users, nil
+	s.Hub.Publish(c.WorkspaceID, users, hub.Event{Type: kind, Data: data})
 }
 
 // ErrNotFound covers both "doesn't exist" and "not yours to see", so an answer

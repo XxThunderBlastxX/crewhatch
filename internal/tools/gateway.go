@@ -70,6 +70,10 @@ func New(c *chat.Service, cat *roles.Catalog, box *Box, local []string) *Service
 	return &Service{Chat: c, Catalog: cat, box: box, net: newDialer(local)}
 }
 
+// Guest is someone from outside the team, who sees only the channels they were
+// added to.
+const Guest = "guest"
+
 func IsAdmin(role string) bool { return role == "owner" || role == "admin" }
 
 // Rules starts a tool off carefully: what only reads goes ahead, and what
@@ -176,12 +180,15 @@ func (s *Service) category(ctx context.Context, t Turn, id string) ([]Offer, str
 	if err != nil {
 		return nil, "", err
 	}
+	if m.Role == Guest {
+		return nil, "the person who asked is a guest, and guests can't use the team's tools through you", nil
+	}
 	if cat.Private && !bt.Shared {
 		if !IsAdmin(m.Role) {
 			return nil, "it is private. Only owners and admins can ask about it, and this person isn't one", nil
 		}
 		if t.Channel.Kind != "dm" {
-			return nil, "it is private, so you can't use it in a channel the whole team reads. Ask the person to message you directly", nil
+			return nil, "it is private, so you can't use it in a channel, where others read along. Ask the person to message you directly", nil
 		}
 	}
 	rules := map[string]string{}

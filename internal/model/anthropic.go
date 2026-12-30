@@ -7,22 +7,44 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
-
-	"github.com/crewhatch/crewhatch/internal/config"
 )
 
 type claude struct {
-	client anthropic.Client
-	model  string
+	client   anthropic.Client
+	provider Provider
+	model    string
 }
 
-func newAnthropic(c *config.Config) Model {
-	// The kit also reads ANTHROPIC_BASE_URL, for teams that use a gateway.
-	var opts []option.RequestOption
-	if c.AnthropicKey != "" {
-		opts = append(opts, option.WithAPIKey(c.AnthropicKey))
+func anthropicClient(p Provider) anthropic.Client {
+	// Nothing comes from the server's environment, so a key there can't end up
+	// at an address that a team typed.
+	return anthropic.NewClient(option.WithoutEnvironmentDefaults(), option.WithBaseURL(p.URL), option.WithAPIKey(p.key()), option.WithHTTPClient(p.HTTP))
+}
+
+func newAnthropic(p Provider, name string) Model {
+	return &claude{anthropicClient(p), p, name}
+}
+
+func listAnthropic(ctx context.Context, p Provider) ([]string, error) {
+	client := anthropicClient(p)
+	page, err := client.Models.List(ctx, anthropic.ModelListParams{Limit: anthropic.Int(1000)})
+	if err != nil {
+		return nil, anthropicProblem(p, "", err)
 	}
-	return &claude{client: anthropic.NewClient(opts...), model: c.Model}
+	out := []string{}
+	for _, m := range page.Data {
+		out = append(out, m.ID)
+	}
+	return out, nil
+}
+
+func anthropicProblem(p Provider, name string, err error) error {
+	var api *anthropic.Error
+	if errors.As(err, &api) {
+		slog.Error("a model provider refused a request", "provider", p.Name, "status", api.StatusCode, "error", err)
+		return statusProblem(p, name, api.StatusCode, api.RawJSON())
+	}
+	return err
 }
 
 func (c *claude) Name() string { return c.model }
@@ -104,12 +126,7 @@ func (c *claude) stream(ctx context.Context, params anthropic.MessageNewParams, 
 		}
 	}
 	if err := stream.Err(); err != nil {
-		var api *anthropic.Error
-		if errors.As(err, &api) {
-			slog.Error("Anthropic refused a request", "status", api.StatusCode, "error", err)
-			return nil, "", statusProblem("Anthropic", api.StatusCode)
-		}
-		return nil, "", err
+		return nil, "", anthropicProblem(c.provider, c.model, err)
 	}
 	return &msg, text, nil
 }

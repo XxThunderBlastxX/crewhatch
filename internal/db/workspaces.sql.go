@@ -112,7 +112,7 @@ func (q *Queries) CreateInvite(ctx context.Context, arg CreateInviteParams) (Inv
 }
 
 const createWorkspace = `-- name: CreateWorkspace :one
-INSERT INTO workspaces (name, created_by) VALUES ($1, $2) RETURNING id, name, created_by, created_at
+INSERT INTO workspaces (name, created_by) VALUES ($1, $2) RETURNING id, name, created_by, created_at, provider_id, model
 `
 
 type CreateWorkspaceParams struct {
@@ -128,6 +128,8 @@ func (q *Queries) CreateWorkspace(ctx context.Context, arg CreateWorkspaceParams
 		&i.Name,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.ProviderID,
+		&i.Model,
 	)
 	return i, err
 }
@@ -213,7 +215,7 @@ func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (Member, e
 }
 
 const getWorkspace = `-- name: GetWorkspace :one
-SELECT id, name, created_by, created_at FROM workspaces WHERE id = $1
+SELECT id, name, created_by, created_at, provider_id, model FROM workspaces WHERE id = $1
 `
 
 func (q *Queries) GetWorkspace(ctx context.Context, id uuid.UUID) (Workspace, error) {
@@ -224,6 +226,8 @@ func (q *Queries) GetWorkspace(ctx context.Context, id uuid.UUID) (Workspace, er
 		&i.Name,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.ProviderID,
+		&i.Model,
 	)
 	return i, err
 }

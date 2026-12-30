@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/crewhatch/crewhatch/internal/bots"
@@ -16,11 +17,13 @@ import (
 	"github.com/crewhatch/crewhatch/internal/hub"
 	"github.com/crewhatch/crewhatch/internal/jobs"
 	"github.com/crewhatch/crewhatch/internal/model"
+	"github.com/crewhatch/crewhatch/internal/providers"
 	"github.com/crewhatch/crewhatch/internal/roles"
 	"github.com/crewhatch/crewhatch/internal/tools"
 )
 
-// New puts the server together. Call close when it is done.
+// New puts the server together. Call stop when it is done. Tests pass a model
+// that answers for every team. Otherwise each team uses the one it connected.
 func New(ctx context.Context, cfg *config.Config, roleFiles, web fs.FS, m model.Model) (s *Server, stop func(), err error) {
 	box, err := tools.NewBox(cfg.Secret)
 	if err != nil {
@@ -42,7 +45,12 @@ func New(ctx context.Context, cfg *config.Config, roleFiles, web fs.FS, m model.
 	c := chat.New(pool, h)
 	j := jobs.New(c)
 	t := tools.New(c, cat, box, cfg.LocalTools)
-	e, err := bots.New(c, j, t, cat, m)
+	p := providers.New(c.Pool, t)
+	modelFor := p.ModelFor
+	if m != nil {
+		modelFor = func(context.Context, uuid.UUID) (model.Model, error) { return m, nil }
+	}
+	e, err := bots.New(c, j, t, cat, modelFor)
 	if err == nil {
 		err = t.CloseInterrupted(ctx)
 	}
@@ -68,7 +76,7 @@ func New(ctx context.Context, cfg *config.Config, roleFiles, web fs.FS, m model.
 			}
 		}
 	}()
-	s = &Server{Config: cfg, Q: c.Q, Chat: c, Hub: h, Bots: e, Jobs: j, Tools: t, Catalog: cat, Model: m, Web: web}
+	s = &Server{Config: cfg, Q: c.Q, Chat: c, Hub: h, Bots: e, Jobs: j, Tools: t, Catalog: cat, Providers: p, Web: web}
 	return s, func() {
 		cancel()
 		wait, done := context.WithTimeout(context.Background(), 10*time.Second)

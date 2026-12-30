@@ -26,21 +26,22 @@ import (
 	"github.com/crewhatch/crewhatch/internal/hub"
 	"github.com/crewhatch/crewhatch/internal/jobs"
 	"github.com/crewhatch/crewhatch/internal/model"
+	"github.com/crewhatch/crewhatch/internal/providers"
 	"github.com/crewhatch/crewhatch/internal/roles"
 	"github.com/crewhatch/crewhatch/internal/tools"
 )
 
 type Server struct {
-	Config  *config.Config
-	Q       *db.Queries
-	Chat    *chat.Service
-	Hub     *hub.Hub
-	Bots    *bots.Engine
-	Jobs    *jobs.Service
-	Tools   *tools.Service
-	Catalog *roles.Catalog
-	Model   model.Model
-	Web     fs.FS // the built web app, or nil
+	Config    *config.Config
+	Q         *db.Queries
+	Chat      *chat.Service
+	Hub       *hub.Hub
+	Bots      *bots.Engine
+	Jobs      *jobs.Service
+	Tools     *tools.Service
+	Catalog   *roles.Catalog
+	Providers *providers.Service
+	Web       fs.FS // the built web app, or nil
 
 	perAddress *auth.Limiter
 	perAccount *auth.Limiter
@@ -140,6 +141,11 @@ func (s *Server) Handler() http.Handler {
 	admin.GET("/workbooks/:category", s.downloadWorkbook)
 	admin.PUT("/workbooks/:category", s.uploadWorkbook)
 	admin.POST("/workbooks/:category/undo", s.undoWorkbook)
+	admin.GET("/providers", s.listProviders)
+	admin.POST("/providers", s.connectProvider)
+	admin.DELETE("/providers/:provider", s.removeProvider)
+	admin.GET("/providers/:provider/models", s.providerModels)
+	admin.PUT("/model", s.chooseModel)
 	admin.GET("/activity", s.activity)
 	admin.GET("/limits", s.showLimits)
 	admin.PUT("/limits", s.setLimits)
@@ -242,10 +248,13 @@ func (s *Server) static(c *gin.Context) {
 func fail(c *gin.Context, err error) {
 	var m *jobs.Mistake
 	var t *tools.Mistake
+	var p *model.Problem
 	var big *http.MaxBytesError
 	switch {
 	case errors.As(err, &t):
 		c.AbortWithStatusJSON(400, gin.H{"error": t.Message})
+	case errors.As(err, &p):
+		c.AbortWithStatusJSON(400, gin.H{"error": p.Message})
 	case errors.As(err, &m):
 		c.AbortWithStatusJSON(400, gin.H{"error": m.Message})
 	case errors.As(err, &big):

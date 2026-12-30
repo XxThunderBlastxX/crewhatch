@@ -14,7 +14,7 @@ func (StandIn) Name() string { return "stand-in" }
 func (StandIn) Real() bool   { return false }
 
 func (StandIn) Reply(ctx context.Context, r Request) (string, error) {
-	text := "I got your message, but I can't think yet. No AI model is connected to this server, so this is a fixed reply.\n\nAn admin can add a model key in the server settings."
+	text := "I got your message, but I can't think yet. This team has no AI model yet, so this is a fixed reply.\n\nAn admin can connect one in **Settings**."
 	for _, t := range r.Tools {
 		if t.Name == "propose_coding_job" {
 			text += " You can already start a coding job with me: press **Start a coding job** under the message box."

@@ -109,18 +109,18 @@ func TestKeysAreTiedToTheirConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := uuid.New()
-	sealed := b.seal(id, "token-123")
+	sealed := b.Seal(id, "token-123")
 	if strings.Contains(string(sealed), "token") {
 		t.Fatal("the key is readable")
 	}
-	if got, err := b.open(id, sealed); err != nil || got != "token-123" {
+	if got, err := b.Open(id, sealed); err != nil || got != "token-123" {
 		t.Fatalf("got %q %v", got, err)
 	}
-	if _, err := b.open(uuid.New(), sealed); err == nil {
+	if _, err := b.Open(uuid.New(), sealed); err == nil {
 		t.Error("another connection could read the key")
 	}
 	other, _ := NewBox(strings.Repeat("x", 32))
-	if _, err := other.open(id, sealed); err == nil {
+	if _, err := other.Open(id, sealed); err == nil {
 		t.Error("another secret could read the key")
 	}
 }

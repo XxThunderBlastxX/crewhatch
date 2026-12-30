@@ -7,9 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
-
-	"github.com/crewhatch/crewhatch/internal/config"
 )
 
 // Turn is one side's words. Bot is true for what this bot said earlier.
@@ -71,29 +70,95 @@ const maxRounds = 12
 
 const tooMany = "(I stopped here, because I had used my tools too many times in one reply. Tell me to go on if you want more.)"
 
-func New(c *config.Config) Model {
-	switch c.Provider {
-	case "anthropic":
-		return newAnthropic(c)
-	case "openai":
-		return newOpenAI(c)
-	}
-	return StandIn{}
+// Provider is a company or server that runs models, with its key ready to use.
+type Provider struct {
+	Name   string // as people know it
+	Format string // "anthropic", or "openai" for everything that copies its format
+	URL    string
+	Key    string
+	HTTP   *http.Client
 }
 
-func statusProblem(provider string, status int) error {
-	switch {
-	case status == 401 || status == 403:
-		return problem("%s refused the team's key. An admin needs to check it on the server.", provider)
-	case status == 404:
-		return problem("%s doesn't know the model this server is set to use. An admin needs to check CREWHATCH_MODEL.", provider)
-	case status == 429:
-		return problem("%s is limiting requests right now. Try again in a minute.", provider)
-	case status >= 500:
-		return problem("%s is having trouble right now. Try again in a minute.", provider)
+func (p Provider) key() string {
+	if p.Key == "" {
+		return "none" // some servers of your own don't check it
 	}
-	return problem("%s refused the request (code %d). The server log has the details.", provider, status)
+	return p.Key
 }
+
+func New(p Provider, name string) Model {
+	if p.Format == "anthropic" {
+		return newAnthropic(p, name)
+	}
+	return newOpenAI(p, name)
+}
+
+// List asks a provider which models it has.
+func List(ctx context.Context, p Provider) ([]string, error) {
+	if p.Format == "anthropic" {
+		return listAnthropic(ctx, p)
+	}
+	return listOpenAI(ctx, p)
+}
+
+var errDone = errors.New("done")
+
+// Try checks that a model answers and can use tools, which bots depend on. It
+// costs a few words.
+func Try(ctx context.Context, m Model) error {
+	rounds := 0
+	_, err := m.Reply(ctx, Request{
+		System: "This is a short connection test.",
+		Turns:  []Turn{{Text: "Use the tool named check once. After that, answer with the word OK."}},
+		Tools:  []Tool{{Name: "check", Description: "Checks the connection.", Properties: map[string]any{"word": map[string]any{"type": "string", "description": "Any word"}}}},
+		OnText: func(string) {},
+		Used:   func(int64) { rounds++ },
+		Check: func(context.Context) error {
+			if rounds > 1 { // the tool's answer was accepted
+				return errDone
+			}
+			return nil
+		},
+		CallTool: func(context.Context, string, json.RawMessage) (string, bool) { return "It works.", false },
+	})
+	if errors.Is(err, errDone) {
+		return nil
+	}
+	return err
+}
+
+// noCredit is how Anthropic and OpenAI say that an account has run out of money.
+// Neither has a status of its own for it.
+func noCredit(words string) bool {
+	return strings.Contains(words, "credit balance is too low") || strings.Contains(words, "insufficient_quota")
+}
+
+func statusProblem(p Provider, model string, status int, words string) error {
+	switch {
+	case status == 402 || noCredit(words):
+		return problem("The team's account at %s has no credit left. Someone has to add some there.", p.Name)
+	case (status == 401 || status == 400) && model == "": // Google says 400
+		return problem("%s refused this key. Check that all of it was copied and that it's still active.", p.Name)
+	case status == 401:
+		return problem("%s refused the team's key. An admin can change it in Settings.", p.Name)
+	case status == 403:
+		return problem("%s doesn't allow this with the team's key. An admin should check what the key may do, and its limit.", p.Name)
+	case status == 404 && model != "":
+		return problem("%s doesn't know the model %s. An admin can pick another in Settings.", p.Name, model)
+	case status == 404:
+		return problem("%s has no list of models at that address. Check the address and its format.", p.Name)
+	case status == 429:
+		return problem("%s is limiting requests right now. Try again in a minute.", p.Name)
+	case status >= 500:
+		return problem("%s is having trouble right now. Try again in a minute.", p.Name)
+	case status == 400 && model != "":
+		return problem("%s couldn't use the model %s for this. It may not be made for chat with tools. An admin can pick another in Settings.", p.Name, model)
+	}
+	return problem("%s refused the request (code %d). The server log has the details.", p.Name, status)
+}
+
+// Refused explains a status that a provider answered with.
+func Refused(p Provider, status int) error { return statusProblem(p, "", status, "") }
 
 // guess is about how many tokens a text is, for services that don't say.
 func guess(chars int) int64 { return int64(chars)/4 + 1 }

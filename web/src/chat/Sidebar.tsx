@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Bell, Bookmark, Gauge, Hash, Laptop, Lock, ListChecks, LogOut, Plus, Search as Glass, UserPlus } from "lucide-react";
+import { Bell, Bookmark, Gauge, Hash, Laptop, Lock, ListChecks, LogOut, Plus, Search as Glass, Settings, UserPlus } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type ReactNode } from "react";
 import { call, type Channel } from "../api";
 import { Egg, Face } from "../ui";
@@ -45,9 +46,10 @@ function Row({ active, unread, onClick, icon, name, end }: { active: boolean; un
   );
 }
 
-export function Sidebar({ current, open, onClose, onOpen }: { current: string; open: boolean; onClose: () => void; onOpen: (channel: string) => void }) {
+export function Sidebar({ current, settings, open, onClose, onOpen }: { current: string; settings: boolean; open: boolean; onClose: () => void; onOpen: (channel: string) => void }) {
   const { w, me, role, admin, other, guest } = useTeam();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const [dialog, setDialog] = useState<"channel" | "bot" | "invite" | "computers" | "activity" | "memory" | "limits" | "search" | "inbox" | null>(null);
   const notices = useNotices(w.id).data?.unread ?? 0;
   useEffect(() => {
@@ -116,6 +118,7 @@ export function Sidebar({ current, open, onClose, onOpen }: { current: string; o
           {admin && <button type="button" onClick={() => setDialog("invite")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><UserPlus size={18} className="text-soft" />People and invites</button>}
           {admin && <button type="button" onClick={() => setDialog("activity")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><ListChecks size={18} className="text-soft" />Tool activity</button>}
           {admin && <button type="button" onClick={() => setDialog("limits")} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><Gauge size={18} className="text-soft" />Usage and limits</button>}
+          {admin && <button type="button" aria-current={settings ? "page" : undefined} onClick={() => { navigate({ to: "/w/$workspace/settings", params: { workspace: w.id } }); onClose(); }} className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left ${settings ? "bg-leaf-wash font-semibold" : "hover:bg-line"}`}><Settings size={18} className="text-soft" />Settings{!w.model.real && <span className="ml-auto size-2 rounded-full bg-yolk"><span className="sr-only">needs an AI provider</span></span>}</button>}
           <button type="button" onClick={() => out.mutate()} className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-line"><LogOut size={18} className="text-soft" />Sign out</button>
         </div>
       </nav>

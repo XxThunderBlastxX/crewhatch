@@ -27,7 +27,7 @@ export function Search({ current, onClose }: { current: string; onClose: () => v
   return (
     <Dialog title="Search" onClose={onClose} wide>
       <input type="search" className="field" aria-label="Search messages and files" placeholder="Words in messages, or a file's name" data-focus maxLength={200} value={text} onChange={(e) => setText(e.target.value)} />
-      <label className="mt-2 inline-flex items-center gap-2"><input type="checkbox" className="accent-(--leaf)" checked={here} onChange={(e) => setHere(e.target.checked)} />Only in {place(current)}</label>
+      {current && <label className="mt-2 inline-flex items-center gap-2"><input type="checkbox" className="accent-(--leaf)" checked={here} onChange={(e) => setHere(e.target.checked)} />Only in {place(current)}</label>}
       <Problem>{r.error && said(r.error)}</Problem>
       <div aria-live="polite">{r.isSuccess && q && !messages.length && !files.length && <p className="mt-4">Nothing has all of those words. Try fewer, or part of a word.</p>}</div>
       {files.length > 0 && (

@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Box encrypts the keys of connected tools. A nil Box can't keep any.
+// Box encrypts the keys of connected tools and AI providers. A nil Box can't keep any.
 type Box struct{ aead cipher.AEAD }
 
 func NewBox(secret string) (*Box, error) {
@@ -32,18 +32,18 @@ func NewBox(secret string) (*Box, error) {
 	return &Box{aead}, err
 }
 
-// seal ties the key to its connection, so a row can't be given another's key.
-func (b *Box) seal(id uuid.UUID, text string) []byte {
+// Seal ties the key to its row, so a row can't be given another's key.
+func (b *Box) Seal(id uuid.UUID, text string) []byte {
 	return b.aead.Seal(nil, nil, []byte(text), id[:])
 }
 
-func (b *Box) open(id uuid.UUID, data []byte) (string, error) {
+func (b *Box) Open(id uuid.UUID, data []byte) (string, error) {
 	if b == nil {
-		return "", mistake("This tool's key can't be read, because CREWHATCH_SECRET isn't set on the server any more.")
+		return "", mistake("This key can't be read, because CREWHATCH_SECRET isn't set on the server any more.")
 	}
 	out, err := b.aead.Open(nil, nil, data, id[:])
 	if err != nil {
-		return "", mistake("This tool's key can't be read. If CREWHATCH_SECRET changed on the server, connect the tool again.")
+		return "", mistake("This key can't be read. If CREWHATCH_SECRET changed on the server, connect it again with its key.")
 	}
 	return string(out), nil
 }

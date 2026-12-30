@@ -10,16 +10,17 @@ import { useLive } from "../live";
 import { useMe } from "../main";
 import { Button, Waiting } from "../ui";
 import { useCatalog } from "./NewTeam";
+import { Settings } from "./Settings";
 
-export function WorkspacePage() {
+export function WorkspacePage({ settings = false }: { settings?: boolean }) {
   const { workspace, channel } = useParams({ strict: false }) as { workspace: string; channel?: string };
   const me = useMe();
   if (me.data === null) return <Navigate to="/sign-in" replace />;
   if (me.isPending) return <Waiting what="Opening your team" />;
-  return <Open key={workspace} id={workspace} channel={channel} />;
+  return <Open key={workspace} id={workspace} channel={channel} settings={settings} />;
 }
 
-function Open({ id, channel }: { id: string; channel?: string }) {
+function Open({ id, channel, settings }: { id: string; channel?: string; settings: boolean }) {
   const me = useMe().data!;
   const navigate = useNavigate();
   const catalog = useCatalog();
@@ -41,7 +42,7 @@ function Open({ id, channel }: { id: string; channel?: string }) {
   });
   const notices = useNotices(id).data?.unread ?? 0;
   useEffect(() => { if (w.data) localStorage.setItem("workspace", id); }, [w.data, id]);
-  useEffect(() => setMenu(false), [channel]);
+  useEffect(() => setMenu(false), [channel, settings]);
   // What was loaded from a channel goes away with access to it.
   useEffect(() => {
     if (!w.data) return;
@@ -52,9 +53,9 @@ function Open({ id, channel }: { id: string; channel?: string }) {
   useEffect(() => {
     if (!w.data || !catalog.data) return;
     const unread = w.data.channels.filter((c) => c.kind === "dm" && c.top_seq > c.read_seq).length + notices;
-    const name = current?.kind === "channel" ? `#${current.name}` : w.data.name;
+    const name = settings ? "Settings" : current?.kind === "channel" ? `#${current.name}` : w.data.name;
     document.title = `${unread ? `(${unread}) ` : ""}${name} | Crewhatch`;
-  }, [w.data, catalog.data, current, notices]);
+  }, [w.data, catalog.data, current, settings, notices]);
   const value = useMemo(() => (w.data && catalog.data ? { me, w: w.data, catalog: catalog.data, go } : null), [me, w.data, catalog.data, go]);
 
   if (w.error && !w.data)
@@ -67,7 +68,7 @@ function Open({ id, channel }: { id: string; channel?: string }) {
       </div>
     );
   if (!value) return <Waiting what="Opening your team" />;
-  if (!current) {
+  if (!current && !settings) {
     const first = value.w.channels.find((c) => c.kind === "channel");
     if (!first && !w.isFetching)
       return (
@@ -80,10 +81,10 @@ function Open({ id, channel }: { id: string; channel?: string }) {
   return (
     <Context.Provider value={value}>
       <div className="flex h-full overflow-hidden">
-        <Sidebar current={current.id} open={menu} onClose={() => setMenu(false)} onOpen={go} />
+        <Sidebar current={current?.id ?? ""} settings={settings} open={menu} onClose={() => setMenu(false)} onOpen={go} />
         <div className="flex min-w-0 flex-1 flex-col">
           {!up && <p role="status" className="bg-yolk px-4 py-1.5 text-center text-sm font-medium text-yolk-ink">Connection lost. Trying again. Your messages are kept.</p>}
-          <ChannelView key={current.id} channel={current} thread={thread} target={m} onOpen={show} onMenu={() => setMenu(true)} />
+          {current ? <ChannelView key={current.id} channel={current} thread={thread} target={m} onOpen={show} onMenu={() => setMenu(true)} /> : <Settings onMenu={() => setMenu(true)} />}
         </div>
       </div>
     </Context.Provider>

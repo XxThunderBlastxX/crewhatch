@@ -17,6 +17,7 @@ import (
 	"github.com/crewhatch/crewhatch/internal/db"
 	"github.com/crewhatch/crewhatch/internal/hub"
 	"github.com/crewhatch/crewhatch/internal/jobs"
+	"github.com/crewhatch/crewhatch/internal/model"
 	"github.com/crewhatch/crewhatch/internal/tools"
 )
 
@@ -262,10 +263,16 @@ func (s *Server) showWorkspace(c *gin.Context) {
 		}
 		warnings = m.Warnings(list)
 	}
+	brain, err := s.Bots.ModelFor(c, id)
+	var broken *model.Problem
+	if err != nil && !errors.As(err, &broken) {
+		fail(c, err)
+		return
+	}
 	c.JSON(200, gin.H{
 		"id": w.ID, "name": w.Name, "role": member(c).Role, "warnings": warnings,
 		"members": members, "bots": crew, "channels": channels, "runners": computers,
-		"model":     gin.H{"name": s.Model.Name(), "real": s.Model.Real()},
+		"model":     gin.H{"real": broken != nil || brain.Real()},
 		"downloads": s.runners(),
 	})
 }

@@ -214,6 +214,17 @@ type Notice struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+type Provider struct {
+	ID          uuid.UUID  `json:"id"`
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	Kind        string     `json:"kind"`
+	Format      string     `json:"format"`
+	Url         string     `json:"url"`
+	Secret      []byte     `json:"secret"`
+	CreatedBy   *uuid.UUID `json:"created_by"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
 type Reset struct {
 	TokenHash []byte    `json:"token_hash"`
 	UserID    uuid.UUID `json:"user_id"`
@@ -315,8 +326,10 @@ type Workbook struct {
 }
 
 type Workspace struct {
-	ID        uuid.UUID `json:"id"`
-	Name      string    `json:"name"`
-	CreatedBy uuid.UUID `json:"created_by"`
-	CreatedAt time.Time `json:"created_at"`
+	ID         uuid.UUID  `json:"id"`
+	Name       string     `json:"name"`
+	CreatedBy  uuid.UUID  `json:"created_by"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ProviderID *uuid.UUID `json:"provider_id"`
+	Model      string     `json:"model"`
 }

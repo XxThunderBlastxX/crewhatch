@@ -73,6 +73,9 @@ function script(body) {
 http.createServer(async (req, res) => {
   let raw = "";
   for await (const c of req) raw += c;
+  // With KEY set it turns other keys away, to try the settings page.
+  if (process.env.KEY && req.headers.authorization !== `Bearer ${process.env.KEY}`) return res.writeHead(401, { "content-type": "application/json" }).end('{"type":"error","error":{"type":"authentication_error","message":"invalid key"}}');
+  if (req.url.startsWith("/v1/models")) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: ["pretend-large", "pretend-small", "pretend-embedding"].map((id) => ({ type: "model", id, display_name: id, created_at: "2026-01-01T00:00:00Z" })), has_more: false, first_id: null, last_id: null }));
   if (req.method !== "POST" || !req.url.startsWith("/v1/messages")) return res.writeHead(404).end("{}");
   if (req.url.includes("count_tokens")) return res.writeHead(200, { "content-type": "application/json" }).end('{"input_tokens":10}');
   const body = JSON.parse(raw);

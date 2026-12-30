@@ -9,12 +9,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/crewhatch/crewhatch/internal/api"
 	"github.com/crewhatch/crewhatch/internal/config"
-	"github.com/crewhatch/crewhatch/internal/model"
 	rolefiles "github.com/crewhatch/crewhatch/roles"
 	"github.com/crewhatch/crewhatch/web"
 )
@@ -44,9 +44,8 @@ func run() error {
 		fmt.Printf("Send this link only to %s. It works once, for 24 hours.\n%s\n", os.Args[2], link)
 		return nil
 	}
-	m := model.New(cfg)
 	// Not tied to ctx: bots get time to finish after Ctrl+C.
-	s, done, err := api.New(context.Background(), cfg, rolefiles.FS, web.Files(), m)
+	s, done, err := api.New(context.Background(), cfg, rolefiles.FS, web.Files(), nil)
 	if err != nil {
 		return err
 	}
@@ -54,9 +53,9 @@ func run() error {
 	srv := &http.Server{Addr: cfg.Addr, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.ListenAndServe() }()
-	slog.Info("crewhatch is running", "open", cfg.PublicURL, "listening", cfg.Addr, "model", m.Name())
-	if !m.Real() {
-		slog.Warn("no model is set, so bots give a fixed reply. See README.md to add one")
+	slog.Info("crewhatch is running", "open", cfg.PublicURL, "listening", cfg.Addr)
+	if old := config.Retired(); len(old) > 0 {
+		slog.Warn("these settings do nothing any more. Each team connects its AI provider in the app, under Settings", "settings", strings.Join(old, ", "))
 	}
 	select {
 	case err := <-failed:

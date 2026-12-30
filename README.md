@@ -9,13 +9,13 @@ Phases 1 to 4 of the build plan are in: the web app with coding jobs, threads, f
 You need Docker.
 
 ```sh
-cp .env.example .env     # then open .env and set POSTGRES_PASSWORD
+cp .env.example .env     # then open .env and set POSTGRES_PASSWORD and CREWHATCH_SECRET
 docker compose up --build
 ```
 
 Open http://localhost:8080, create your account, name your team and pick teammates.
 
-Without a model, bots answer with a fixed reply and coding jobs still work. For real answers, set `CREWHATCH_MODEL` and one provider in `.env`, then start again. Set a spending limit with the provider first.
+Then open **Settings** and connect an AI provider. Until you do, teammates answer with a fixed reply, and coding jobs still work.
 
 ### Without Docker
 
@@ -28,6 +28,22 @@ export DATABASE_URL=postgres://user:password@localhost:5432/crewhatch
 ```
 
 While changing the web app, run `pnpm dev` in `web/` beside the server and open http://localhost:5173.
+
+## Connect an AI provider
+
+Each team sets up its own, under **Settings**. Owners and admins can change it.
+
+1. Set a spending limit with the provider.
+2. Press **Connect** next to Anthropic, OpenAI, Google or OpenRouter, and paste a key. It is checked before it is saved.
+3. Pick a model. It gets one short test, because teammates need a model that can chat and use tools.
+
+You can connect several providers and switch between them. Keys are stored encrypted with `CREWHATCH_SECRET`, and nobody can read them back.
+
+**Another server** is for Ollama, vLLM, a gateway, or anything else that speaks the OpenAI or Anthropic format. An address inside your own network must first be listed in `CREWHATCH_LOCAL_TOOLS`. For Ollama on the same computer as Docker Desktop, that is `host.docker.internal:11434`, and the address in the app is `http://host.docker.internal:11434/v1`.
+
+Keys in `.env` from earlier versions do nothing any more, so you can delete them there.
+
+To try it without an account, run `KEY=demo-key node e2e/fake-model.mjs`, start the server with `CREWHATCH_LOCAL_TOOLS=127.0.0.1:4010`, and connect `http://127.0.0.1:4010` in the Anthropic format with the key `demo-key`.
 
 ## Share it with your team
 
@@ -127,6 +143,7 @@ When a teammate needs something another one handles, it asks. The Engineer gets 
 | Accounts, teams, invite links, owner, admin, member and guest, password reset, Google sign-in | Checking emails at sign-up, changing your email |
 | Seven AI teammates with 22 skills | The other 25 roles, editing roles in the app |
 | Channels, private channels, tags, private chats, threads, files, search, notifications, live updates | Pop-ups while the app is closed, teammates reading pictures and PDFs |
+| AI provider and model for each team, set up in the app | A different model for each teammate |
 | Built-in Excel files, tools with an MCP address, approvals, activity log | Browser sign-in (OAuth) for tools, personal connections, built-in team files, deleting Excel rows |
 | Coding jobs with Claude Code and Codex | Pull requests, other agents, a shared runner |
 | Teammates asking each other, limits, Stop, team memory | Scheduled tasks |
@@ -140,16 +157,12 @@ When a teammate needs something another one handles, it asks. The Engineer gets 
 | `CREWHATCH_URL` | Where people open the app. Default `http://localhost:8080`. |
 | `CREWHATCH_ADDR` | Where the server listens. Default `127.0.0.1:8080`. |
 | `CREWHATCH_SIGNUP` | `open` or `invite`. |
-| `CREWHATCH_SECRET` | Encrypts the keys of connected tools. At least 32 characters. |
-| `CREWHATCH_LOCAL_TOOLS` | Tool servers allowed inside your private network, as `host:port` with commas between. |
+| `CREWHATCH_SECRET` | Encrypts the keys of AI providers and connected tools. At least 32 characters. |
+| `CREWHATCH_LOCAL_TOOLS` | Tool and model servers allowed inside your private network, as `host:port` with commas between. |
 | `CREWHATCH_SMTP_HOST` | Your mail server and port, such as `smtp.example.com:587`. Port 465 works too. |
 | `CREWHATCH_SMTP_USER`, `CREWHATCH_SMTP_PASSWORD` | Its login, if it needs one. |
 | `CREWHATCH_MAIL_FROM` | The address emails come from. Required with a mail server. |
 | `CREWHATCH_GOOGLE_ID`, `CREWHATCH_GOOGLE_SECRET` | Turn on Google sign-in. |
-| `CREWHATCH_MODEL` | The model's exact name. Required with a provider. |
-| `CREWHATCH_PROVIDER` | `anthropic`, `openai` or `standin`. Chosen from the keys if empty. |
-| `ANTHROPIC_API_KEY` | For Anthropic. |
-| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | For OpenAI, or any service that speaks its format. |
 | `CREWHATCH_PROXIES` | Addresses of your https proxy, so sign-in limits count each person. Default: this machine. |
 | `CREWHATCH_RUNNERS` | Folder of runner programs to hand out. Default `runners`. |
 
@@ -165,6 +178,7 @@ internal/tools         the one way bots reach tools: rules, keys, approvals, Exc
 internal/jobs          coding jobs, server side
 internal/runner        coding jobs, on the person's computer
 internal/model         Anthropic, OpenAI format, and the stand-in
+internal/providers     which provider and model each team uses
 internal/mail          the few emails it sends
 internal/db            schema and queries. Run `sqlc generate` after changing them.
 roles/                 one folder per AI teammate: role.yaml and its skills

@@ -58,9 +58,10 @@ const router = createRouter({
     at("/reset", Reset),
     at("/join/$token", Join),
     at("/new", NewTeam),
-    at("/w/$workspace", WorkspacePage),
+    at("/w/$workspace", () => <WorkspacePage />),
+    at("/w/$workspace/settings", () => <WorkspacePage settings />),
     createRoute({
-      getParentRoute: () => root, path: "/w/$workspace/c/$channel", component: WorkspacePage,
+      getParentRoute: () => root, path: "/w/$workspace/c/$channel", component: () => <WorkspacePage />,
       validateSearch: (s: Record<string, unknown>): { thread?: string; m?: string } => ({
         thread: typeof s.thread === "string" ? s.thread : undefined, m: typeof s.m === "string" ? s.m : undefined,
       }),

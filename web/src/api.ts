@@ -36,8 +36,10 @@ export type Runner = {
 };
 export type Workspace = {
   id: string; name: string; role: Member["role"]; members: Member[]; bots: Bot[]; channels: Channel[];
-  runners: Runner[]; model: { name: string; real: boolean }; downloads: string[]; warnings: string[];
+  runners: Runner[]; model: { real: boolean }; downloads: string[]; warnings: string[];
 };
+export type Provider = { id: string; kind: string; format: "openai" | "anthropic"; url: string; has_key: boolean };
+export type Providers = { providers: Provider[]; provider_id: string | null; model: string; can_keep_keys: boolean };
 export type JobStatus = "proposed" | "queued" | "running" | "done" | "failed" | "stopped";
 export type Job = {
   id: string; requested_by: string; runner_id: string | null; runner_name: string; agent: string; repo: string; task: string;

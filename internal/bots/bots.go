@@ -35,8 +35,9 @@ type Engine struct {
 	Jobs    *jobs.Service
 	Tools   *tools.Service
 	Catalog *roles.Catalog
-	Model   model.Model
-	queue   *river.Client[pgx.Tx]
+	// ModelFor finds the model a team's bots think with.
+	ModelFor func(ctx context.Context, workspace uuid.UUID) (model.Model, error)
+	queue    *river.Client[pgx.Tx]
 
 	mu   sync.Mutex
 	live map[uuid.UUID]live // by the message each turn is written to
@@ -86,8 +87,8 @@ func (w *actionWorker) Work(ctx context.Context, job *river.Job[ActionArgs]) err
 	return w.e.Tools.RunApproved(ctx, job.Args.Call)
 }
 
-func New(c *chat.Service, j *jobs.Service, t *tools.Service, cat *roles.Catalog, m model.Model) (*Engine, error) {
-	e := &Engine{Chat: c, Jobs: j, Tools: t, Catalog: cat, Model: m, live: map[uuid.UUID]live{}}
+func New(c *chat.Service, j *jobs.Service, t *tools.Service, cat *roles.Catalog, modelFor func(context.Context, uuid.UUID) (model.Model, error)) (*Engine, error) {
+	e := &Engine{Chat: c, Jobs: j, Tools: t, Catalog: cat, ModelFor: modelFor, live: map[uuid.UUID]live{}}
 	t.Settled = e.carryOn
 	t.Enqueue = func(ctx context.Context, tx pgx.Tx, call uuid.UUID) error {
 		// Safe to try again: only the first try finds the action waiting to run.
@@ -343,8 +344,12 @@ func (e *Engine) think(ctx context.Context, r *run, s *scene) (string, error) {
 	}
 	err := e.check(ctx, r)
 	text := ""
+	var m model.Model
 	if err == nil {
-		text, err = e.Model.Reply(ctx, req)
+		m, err = e.ModelFor(ctx, r.channel.WorkspaceID)
+	}
+	if err == nil {
+		text, err = m.Reply(ctx, req)
 		e.closeQuestions(ctx, r)
 	}
 	if errors.Is(err, errEnded) {

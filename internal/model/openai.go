@@ -9,27 +9,46 @@ import (
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
-
-	"github.com/crewhatch/crewhatch/internal/config"
 )
 
 // compatible talks to OpenAI and to anything that speaks its chat format, such
 // as OpenRouter or a model running on your own machine.
 type compatible struct {
-	client openai.Client
-	model  string
+	chat     openai.ChatCompletionService
+	provider Provider
+	model    string
 }
 
-func newOpenAI(c *config.Config) Model {
-	key := c.OpenAIKey
-	if key == "" {
-		key = "none" // local servers don't check it
+// The kit's own client would add keys and headers from the server's environment.
+// These go to an address that a team typed, so each service is made on its own.
+func openAIOptions(p Provider) []option.RequestOption {
+	return []option.RequestOption{option.WithBaseURL(p.URL), option.WithAPIKey(p.key()), option.WithHTTPClient(p.HTTP)}
+}
+
+func newOpenAI(p Provider, name string) Model {
+	return &compatible{openai.NewChatCompletionService(openAIOptions(p)...), p, name}
+}
+
+func listOpenAI(ctx context.Context, p Provider) ([]string, error) {
+	models := openai.NewModelService(openAIOptions(p)...)
+	page, err := models.List(ctx)
+	if err != nil {
+		return nil, openAIProblem(p, "", err)
 	}
-	opts := []option.RequestOption{option.WithAPIKey(key)}
-	if c.OpenAIBaseURL != "" {
-		opts = append(opts, option.WithBaseURL(c.OpenAIBaseURL))
+	out := []string{}
+	for _, m := range page.Data {
+		out = append(out, m.ID)
 	}
-	return &compatible{client: openai.NewClient(opts...), model: c.Model}
+	return out, nil
+}
+
+func openAIProblem(p Provider, name string, err error) error {
+	var api *openai.Error
+	if errors.As(err, &api) {
+		slog.Error("a model provider refused a request", "provider", p.Name, "status", api.StatusCode, "error", err)
+		return statusProblem(p, name, api.StatusCode, api.RawJSON())
+	}
+	return err
 }
 
 func (c *compatible) Name() string { return c.model }
@@ -66,7 +85,7 @@ func (c *compatible) Reply(ctx context.Context, r Request) (string, error) {
 				return said, err
 			}
 		}
-		choice, used, err := c.stream(ctx, params, func(part string) { r.OnText(join(said, part)) })
+		choice, extra, used, err := c.stream(ctx, params, func(part string) { r.OnText(join(said, part)) })
 		if err != nil {
 			return said, err
 		}
@@ -88,7 +107,13 @@ func (c *compatible) Reply(ctx context.Context, r Request) (string, error) {
 		if len(choice.Message.ToolCalls) == 0 {
 			return said, nil
 		}
-		params.Messages = append(params.Messages, choice.Message.ToParam())
+		mine := choice.Message.ToParam()
+		for i, call := range mine.OfAssistant.ToolCalls {
+			if e := extra[int64(i)]; e != nil && call.OfFunction != nil {
+				call.OfFunction.SetExtraFields(e)
+			}
+		}
+		params.Messages = append(params.Messages, mine)
 		for _, call := range choice.Message.ToolCalls {
 			out, _ := r.CallTool(ctx, call.Function.Name, json.RawMessage(call.Function.Arguments))
 			params.Messages = append(params.Messages, openai.ToolMessage(out, call.ID))
@@ -97,29 +122,40 @@ func (c *compatible) Reply(ctx context.Context, r Request) (string, error) {
 	return join(said, tooMany), nil
 }
 
-func (c *compatible) stream(ctx context.Context, params openai.ChatCompletionNewParams, onText func(string)) (*openai.ChatCompletionChoice, int64, error) {
-	stream := c.client.Chat.Completions.NewStreaming(ctx, params)
+// extra holds what a provider attaches to a tool call beyond the usual format.
+// It goes back with the call: Google turns the next request down without it.
+func (c *compatible) stream(ctx context.Context, params openai.ChatCompletionNewParams, onText func(string)) (choice *openai.ChatCompletionChoice, extra map[int64]map[string]any, used int64, err error) {
+	extra = map[int64]map[string]any{}
+	stream := c.chat.NewStreaming(ctx, params)
 	defer stream.Close()
 	acc := openai.ChatCompletionAccumulator{}
 	text := ""
 	for stream.Next() {
 		chunk := stream.Current()
 		acc.AddChunk(chunk)
+		if len(chunk.Choices) > 0 {
+			for _, call := range chunk.Choices[0].Delta.ToolCalls {
+				for name, f := range call.JSON.ExtraFields {
+					if f.Raw() == "" || f.Raw() == "null" {
+						continue
+					}
+					if extra[call.Index] == nil {
+						extra[call.Index] = map[string]any{}
+					}
+					extra[call.Index][name] = json.RawMessage(f.Raw())
+				}
+			}
+		}
 		if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
 			text += chunk.Choices[0].Delta.Content
 			onText(text)
 		}
 	}
 	if err := stream.Err(); err != nil {
-		var api *openai.Error
-		if errors.As(err, &api) {
-			slog.Error("The model service refused a request", "status", api.StatusCode, "error", err)
-			return nil, 0, statusProblem("The model service", api.StatusCode)
-		}
-		return nil, 0, err
+		return nil, nil, 0, openAIProblem(c.provider, c.model, err)
 	}
 	if len(acc.Choices) == 0 {
-		return nil, 0, errors.New("the model sent an empty answer")
+		return nil, nil, 0, errors.New("the model sent an empty answer")
 	}
-	return &acc.Choices[0], acc.Usage.TotalTokens, nil
+	return &acc.Choices[0], extra, acc.Usage.TotalTokens, nil
 }

@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Hash, Lock, Menu, Users } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { call, said, type Channel } from "../api";
@@ -19,7 +20,7 @@ export function ChannelView({ channel, thread, target, onOpen, onMenu }: {
   /** The thread that is open beside it, and a message to jump to. */
   thread?: string; target?: string; onOpen: (thread?: string) => void;
 }) {
-  const { w, role, other, guest, inside } = useTeam();
+  const { w, role, other, guest, admin, inside } = useTeam();
   const qc = useQueryClient();
   const [dialog, setDialog] = useState<"job" | "computers" | "bot" | "people" | null>(null);
   const page = useQuery({ queryKey: ["messages", channel.id], queryFn: () => loadPage(`/channels/${channel.id}/messages`, (m) => m.channel_id === channel.id && !m.thread_id), staleTime: Infinity });
@@ -55,7 +56,7 @@ export function ChannelView({ channel, thread, target, onOpen, onMenu }: {
         {!dm && <button type="button" onClick={() => setDialog("people")} aria-label={`People in this channel, ${people.length}`} title="People in this channel" className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-soft hover:bg-nest hover:text-ink"><Users size={18} />{people.length}</button>}
         {dm?.bot && <Button onClick={() => setDialog("bot")}>{{ ready: "Skills and tools", needs_setup: "Set up tools", limited: "Fix tools" }[dm.bot.state]}</Button>}
       </header>
-      {!w.model.real && <p className="border-b bg-leaf-wash px-3 py-2 text-sm sm:px-5">No AI model is connected to this server, so teammates give a fixed reply. Coding jobs still work.</p>}
+      {!w.model.real && <p className="border-b bg-leaf-wash px-3 py-2 text-sm sm:px-5">Teammates give a fixed reply, because this team has no AI provider yet. {admin ? <Link to="/w/$workspace/settings" params={{ workspace: w.id }} className="font-medium text-leaf underline underline-offset-2">Set one up</Link> : "An admin can set one up."}</p>}
       {w.warnings.map((x) => <p key={x} role="status" className="border-b bg-leaf-wash px-3 py-2 text-sm sm:px-5">{x} You can change it under Usage and limits.</p>)}
 
       <Log label={`Messages in ${title}`} count={list.length} older={page.data?.more ? older : undefined} target={page.data && !thread ? target : undefined} found={list.some((m) => m.id === target)} onFound={onFound} stick={stick}>

@@ -29,8 +29,9 @@ const (
 // type an address, so addresses inside the server's own network are refused
 // unless whoever runs the server listed them in CREWHATCH_LOCAL_TOOLS.
 type dialer struct {
-	local map[string]bool // host:port
-	http  *http.Client
+	local  map[string]bool // host:port
+	http   *http.Client
+	models *http.Client
 }
 
 func newDialer(local []string) *dialer {
@@ -46,30 +47,33 @@ func newDialer(local []string) *dialer {
 	guarded := &net.Dialer{Timeout: 10 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
 		a, err := netip.ParseAddrPort(address)
 		if err != nil || !public(a.Addr()) {
-			return errInside
+			return ErrInside
 		}
 		return nil
 	}}
-	d.http = &http.Client{
-		Transport: limited{&http.Transport{
-			Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second,
-			ResponseHeaderTimeout: remoteTime, MaxIdleConns: 50, IdleConnTimeout: 60 * time.Second,
-			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-				if d.local[strings.ToLower(address)] {
-					return plain.DialContext(ctx, network, address)
-				}
-				return guarded.DialContext(ctx, network, address)
-			},
-		}},
-		// A redirect could carry the key to someone else.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return errMoved },
+	through := &http.Transport{
+		Proxy: nil, ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second,
+		ResponseHeaderTimeout: remoteTime, MaxIdleConns: 50, IdleConnTimeout: 60 * time.Second,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if d.local[strings.ToLower(address)] {
+				return plain.DialContext(ctx, network, address)
+			}
+			return guarded.DialContext(ctx, network, address)
+		},
 	}
+	// A redirect could carry the key to someone else.
+	stay := func(*http.Request, []*http.Request) error { return ErrMoved }
+	d.http = &http.Client{Transport: limited{through, maxAnswer}, CheckRedirect: stay}
+	// A model on someone's own computer may first have to load.
+	patient := through.Clone()
+	patient.ResponseHeaderTimeout = 4 * time.Minute
+	d.models = &http.Client{Transport: limited{patient, 4 * maxAnswer}, CheckRedirect: stay}
 	return d
 }
 
 var (
-	errInside = errors.New("the address is inside a private network")
-	errMoved  = errors.New("the address redirects")
+	ErrInside = errors.New("the address is inside a private network")
+	ErrMoved  = errors.New("the address redirects")
 )
 
 var inside = []netip.Prefix{
@@ -89,7 +93,10 @@ func public(a netip.Addr) bool {
 	return a.IsGlobalUnicast() && !a.IsPrivate()
 }
 
-type limited struct{ next http.RoundTripper }
+type limited struct {
+	next http.RoundTripper
+	most int64
+}
 
 func (l limited) RoundTrip(r *http.Request) (*http.Response, error) {
 	res, err := l.next.RoundTrip(r)
@@ -97,7 +104,7 @@ func (l limited) RoundTrip(r *http.Request) (*http.Response, error) {
 		res.Body = struct {
 			io.Reader
 			io.Closer
-		}{io.LimitReader(res.Body, maxAnswer), res.Body}
+		}{io.LimitReader(res.Body, l.most), res.Body}
 	}
 	return res, err
 }
@@ -249,9 +256,9 @@ func explain(err error) error {
 		return m
 	case errors.Is(err, errRefused):
 		return mistake("It refused the key. Check the key and what it is allowed to do.")
-	case errors.Is(err, errInside):
+	case errors.Is(err, ErrInside):
 		return mistake("That address is inside a private network. Whoever runs this server can allow it with CREWHATCH_LOCAL_TOOLS.")
-	case errors.Is(err, errMoved):
+	case errors.Is(err, ErrMoved):
 		return mistake("That address sends visitors somewhere else. Use the final address.")
 	case errors.Is(err, context.DeadlineExceeded):
 		return mistake("It took too long to answer.")

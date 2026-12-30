@@ -92,6 +92,19 @@ func (h *Hub) Kick(workspace, user uuid.UUID) {
 	}
 }
 
+// KickEverywhere closes every tab a person has open in any workspace.
+func (h *Hub) KickEverywhere(user uuid.UUID) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, clients := range h.clients {
+		for c := range clients {
+			if c.User == user {
+				c.drop()
+			}
+		}
+	}
+}
+
 // Publish sends an event to a workspace, or only to the listed people when
 // users isn't nil. A tab that can't keep up is dropped. It reconnects and asks
 // for what it missed, so nothing is lost and nobody else waits for it.

@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -31,6 +32,17 @@ func run() error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
+	}
+	if len(os.Args) > 1 {
+		if len(os.Args) != 3 || os.Args[1] != "reset-link" {
+			return errors.New("use: crewhatch reset-link person@example.com")
+		}
+		link, err := api.ResetLink(ctx, cfg, os.Args[2])
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Send this link only to %s. It works once, for 24 hours.\n%s\n", os.Args[2], link)
+		return nil
 	}
 	m := model.New(cfg)
 	// Not tied to ctx: bots get time to finish after Ctrl+C.

@@ -214,6 +214,12 @@ type Notice struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+type Reset struct {
+	TokenHash []byte    `json:"token_hash"`
+	UserID    uuid.UUID `json:"user_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
 type Runner struct {
 	ID          uuid.UUID  `json:"id"`
 	WorkspaceID uuid.UUID  `json:"workspace_id"`
@@ -296,6 +302,7 @@ type User struct {
 	Name         string    `json:"name"`
 	PasswordHash string    `json:"password_hash"`
 	CreatedAt    time.Time `json:"created_at"`
+	GoogleID     *string   `json:"google_id"`
 }
 
 type Workbook struct {

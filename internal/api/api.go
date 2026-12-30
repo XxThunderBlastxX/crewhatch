@@ -47,6 +47,8 @@ type Server struct {
 	perWriter  *auth.Limiter
 	perConnect *auth.Limiter
 	perSearch  *auth.Limiter
+	perReset   *auth.Limiter
+	google     google
 }
 
 func (s *Server) Handler() http.Handler {
@@ -54,6 +56,7 @@ func (s *Server) Handler() http.Handler {
 	s.perAccount = auth.NewLimiter(10, 10*time.Minute)
 	s.perWriter = auth.NewLimiter(60, time.Minute)
 	s.perConnect = auth.NewLimiter(20, 10*time.Minute)
+	s.perReset = auth.NewLimiter(3, time.Hour)
 	s.perSearch = auth.NewLimiter(120, time.Minute)
 
 	gin.SetMode(gin.ReleaseMode)
@@ -91,6 +94,11 @@ func (s *Server) Handler() http.Handler {
 	a.POST("/auth/signup", s.signup)
 	a.POST("/auth/login", s.login)
 	a.POST("/auth/logout", s.logout)
+	a.GET("/auth/options", s.signInOptions)
+	a.POST("/auth/forgot", s.forgot)
+	a.POST("/auth/reset", s.reset)
+	a.GET("/auth/google", s.googleStart)
+	a.GET("/auth/google/callback", s.googleCallback)
 	a.GET("/invites/:token", s.showInvite)
 	a.POST("/runner/pair", s.pairRunner)
 	a.GET("/runner/ws", s.runnerSocket)

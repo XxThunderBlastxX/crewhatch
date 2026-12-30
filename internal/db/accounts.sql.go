@@ -12,6 +12,23 @@ import (
 	"github.com/google/uuid"
 )
 
+const connectGoogle = `-- name: ConnectGoogle :execrows
+UPDATE users SET google_id = $1::text WHERE id = $2 AND google_id IS NULL
+`
+
+type ConnectGoogleParams struct {
+	GoogleID string    `json:"google_id"`
+	ID       uuid.UUID `json:"id"`
+}
+
+func (q *Queries) ConnectGoogle(ctx context.Context, arg ConnectGoogleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, connectGoogle, arg.GoogleID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countUsers = `-- name: CountUsers :one
 SELECT count(*) FROM users
 `
@@ -21,6 +38,45 @@ func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const createGoogleUser = `-- name: CreateGoogleUser :one
+INSERT INTO users (email, name, google_id) VALUES ($1, $2, $3::text) RETURNING id, email, name, password_hash, created_at, google_id
+`
+
+type CreateGoogleUserParams struct {
+	Email    string `json:"email"`
+	Name     string `json:"name"`
+	GoogleID string `json:"google_id"`
+}
+
+func (q *Queries) CreateGoogleUser(ctx context.Context, arg CreateGoogleUserParams) (User, error) {
+	row := q.db.QueryRow(ctx, createGoogleUser, arg.Email, arg.Name, arg.GoogleID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.PasswordHash,
+		&i.CreatedAt,
+		&i.GoogleID,
+	)
+	return i, err
+}
+
+const createReset = `-- name: CreateReset :exec
+INSERT INTO resets (token_hash, user_id, expires_at) VALUES ($1, $2, $3)
+`
+
+type CreateResetParams struct {
+	TokenHash []byte    `json:"token_hash"`
+	UserID    uuid.UUID `json:"user_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func (q *Queries) CreateReset(ctx context.Context, arg CreateResetParams) error {
+	_, err := q.db.Exec(ctx, createReset, arg.TokenHash, arg.UserID, arg.ExpiresAt)
+	return err
 }
 
 const createSession = `-- name: CreateSession :exec
@@ -39,7 +95,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 }
 
 const createUser = `-- name: CreateUser :one
-INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id, email, name, password_hash, created_at
+INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id, email, name, password_hash, created_at, google_id
 `
 
 type CreateUserParams struct {
@@ -57,13 +113,15 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.Name,
 		&i.PasswordHash,
 		&i.CreatedAt,
+		&i.GoogleID,
 	)
 	return i, err
 }
 
 const deleteExpired = `-- name: DeleteExpired :exec
 WITH a AS (DELETE FROM sessions WHERE sessions.expires_at < now()),
-     b AS (DELETE FROM runner_pairings WHERE runner_pairings.expires_at < now())
+     b AS (DELETE FROM runner_pairings WHERE runner_pairings.expires_at < now()),
+     c AS (DELETE FROM resets WHERE resets.expires_at < now())
 DELETE FROM invites WHERE invites.expires_at < now() - interval '30 days'
 `
 
@@ -82,7 +140,7 @@ func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) error {
 }
 
 const getSessionUser = `-- name: GetSessionUser :one
-SELECT u.id, u.email, u.name, u.password_hash, u.created_at FROM sessions s JOIN users u ON u.id = s.user_id
+SELECT u.id, u.email, u.name, u.password_hash, u.created_at, u.google_id FROM sessions s JOIN users u ON u.id = s.user_id
 WHERE s.token_hash = $1 AND s.expires_at > now()
 `
 
@@ -95,12 +153,13 @@ func (q *Queries) GetSessionUser(ctx context.Context, tokenHash []byte) (User, e
 		&i.Name,
 		&i.PasswordHash,
 		&i.CreatedAt,
+		&i.GoogleID,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, name, password_hash, created_at FROM users WHERE lower(email) = lower($1::text)
+SELECT id, email, name, password_hash, created_at, google_id FROM users WHERE lower(email) = lower($1::text)
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
@@ -112,6 +171,72 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.Name,
 		&i.PasswordHash,
 		&i.CreatedAt,
+		&i.GoogleID,
 	)
 	return i, err
+}
+
+const getUserByGoogle = `-- name: GetUserByGoogle :one
+SELECT id, email, name, password_hash, created_at, google_id FROM users WHERE google_id = $1::text
+`
+
+func (q *Queries) GetUserByGoogle(ctx context.Context, googleID string) (User, error) {
+	row := q.db.QueryRow(ctx, getUserByGoogle, googleID)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.PasswordHash,
+		&i.CreatedAt,
+		&i.GoogleID,
+	)
+	return i, err
+}
+
+const setPassword = `-- name: SetPassword :one
+UPDATE users SET password_hash = $2 WHERE id = $1 RETURNING id, email, name, password_hash, created_at, google_id
+`
+
+type SetPasswordParams struct {
+	ID           uuid.UUID `json:"id"`
+	PasswordHash string    `json:"password_hash"`
+}
+
+func (q *Queries) SetPassword(ctx context.Context, arg SetPasswordParams) (User, error) {
+	row := q.db.QueryRow(ctx, setPassword, arg.ID, arg.PasswordHash)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.PasswordHash,
+		&i.CreatedAt,
+		&i.GoogleID,
+	)
+	return i, err
+}
+
+const signOutEverywhere = `-- name: SignOutEverywhere :exec
+WITH a AS (DELETE FROM sessions WHERE sessions.user_id = $1),
+     b AS (DELETE FROM resets WHERE resets.user_id = $1)
+DELETE FROM runner_pairings WHERE runner_pairings.user_id = $1
+`
+
+// Also ends what could let someone back in: other reset links and codes for
+// pairing a computer.
+func (q *Queries) SignOutEverywhere(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, signOutEverywhere, userID)
+	return err
+}
+
+const useReset = `-- name: UseReset :one
+DELETE FROM resets WHERE token_hash = $1 AND expires_at > now() RETURNING user_id
+`
+
+func (q *Queries) UseReset(ctx context.Context, tokenHash []byte) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, useReset, tokenHash)
+	var user_id uuid.UUID
+	err := row.Scan(&user_id)
+	return user_id, err
 }

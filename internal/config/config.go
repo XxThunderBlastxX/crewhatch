@@ -4,6 +4,8 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/mail"
 	"os"
 	"strings"
 )
@@ -17,6 +19,15 @@ type Config struct {
 	Secret      string   // encrypts the keys of connected tools
 	LocalTools  []string // host:port of tool servers allowed inside the private network
 	RunnerDir   string   // holds the runner programs people can download
+
+	SMTPHost     string // host:port of the mail server, or empty when there is none
+	SMTPUser     string
+	SMTPPassword string
+	MailFrom     string
+
+	GoogleID     string // empty turns Google sign-in off
+	GoogleSecret string
+	GoogleIssuer string // only changed to test with a stand-in
 
 	Provider      string // "anthropic", "openai" or "standin"
 	Model         string
@@ -49,6 +60,13 @@ func Load() (*Config, error) {
 		Secret:        env("CREWHATCH_SECRET", ""),
 		LocalTools:    strings.Split(env("CREWHATCH_LOCAL_TOOLS", ""), ","),
 		RunnerDir:     env("CREWHATCH_RUNNERS", "runners"),
+		SMTPHost:      env("CREWHATCH_SMTP_HOST", ""),
+		SMTPUser:      env("CREWHATCH_SMTP_USER", ""),
+		SMTPPassword:  env("CREWHATCH_SMTP_PASSWORD", ""),
+		MailFrom:      env("CREWHATCH_MAIL_FROM", ""),
+		GoogleID:      env("CREWHATCH_GOOGLE_ID", ""),
+		GoogleSecret:  env("CREWHATCH_GOOGLE_SECRET", ""),
+		GoogleIssuer:  env("CREWHATCH_GOOGLE_ISSUER", "https://accounts.google.com"),
 		Provider:      env("CREWHATCH_PROVIDER", ""),
 		Model:         env("CREWHATCH_MODEL", ""),
 		AnthropicKey:  env("ANTHROPIC_API_KEY", ""),
@@ -60,6 +78,20 @@ func Load() (*Config, error) {
 	}
 	if c.Signup != "open" && c.Signup != "invite" {
 		return nil, fmt.Errorf("CREWHATCH_SIGNUP must be open or invite, not %q", c.Signup)
+	}
+	if c.SMTPHost != "" {
+		if _, _, err := net.SplitHostPort(c.SMTPHost); err != nil {
+			return nil, errors.New("CREWHATCH_SMTP_HOST must be a mail server and its port, such as smtp.example.com:587")
+		}
+		if _, err := mail.ParseAddress(c.MailFrom); err != nil {
+			return nil, errors.New("CREWHATCH_MAIL_FROM must be the address that emails come from, such as crewhatch@example.com")
+		}
+		if (c.SMTPUser == "") != (c.SMTPPassword == "") {
+			return nil, errors.New("set both CREWHATCH_SMTP_USER and CREWHATCH_SMTP_PASSWORD, or neither")
+		}
+	}
+	if (c.GoogleID == "") != (c.GoogleSecret == "") {
+		return nil, errors.New("set both CREWHATCH_GOOGLE_ID and CREWHATCH_GOOGLE_SECRET, or neither")
 	}
 	if c.Provider == "" {
 		switch {

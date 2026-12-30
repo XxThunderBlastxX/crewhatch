@@ -3,7 +3,7 @@
 all: web server runner
 
 web:
-	cd web && pnpm install --frozen-lockfile && pnpm build
+	cd web && bun install --frozen-lockfile && bun run build
 
 server:
 	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/crewhatch ./cmd/crewhatch
@@ -25,4 +25,4 @@ test:
 
 check:
 	go vet ./...
-	cd web && pnpm check
+	cd web && bun run check

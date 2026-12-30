@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { Refused, call, said, type Me } from "./api";
 import { Join } from "./pages/Join";
 import { NewTeam } from "./pages/NewTeam";
-import { Sign } from "./pages/Sign";
+import { Forgot, Reset, Sign } from "./pages/Sign";
 import { WorkspacePage } from "./pages/Workspace";
 import "./styles.css";
 import { Button, Waiting, Wordmark } from "./ui";
@@ -54,6 +54,8 @@ const router = createRouter({
     at("/", Home),
     at("/sign-in", () => <Sign mode="in" />),
     at("/sign-up", () => <Sign mode="up" />),
+    at("/forgot", Forgot),
+    at("/reset", Reset),
     at("/join/$token", Join),
     at("/new", NewTeam),
     at("/w/$workspace", WorkspacePage),

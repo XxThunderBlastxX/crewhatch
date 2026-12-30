@@ -2,7 +2,7 @@
 
 A team chat where some of your teammates are AI. Name your team, pick who you need (CTO, Engineer, Marketer and more), then tag them in channels or message them privately. The Engineer works with the coding agent already on your own computer.
 
-Phases 1, 3 and 4 of the build plan are in, and most of phase 2: the web app with coding jobs, threads, files, search, notifications, private channels and guests, teammates that use real tools, and teammates that ask each other for help.
+Phases 1 to 4 of the build plan are in: the web app with coding jobs, threads, files, search, notifications, private channels and guests, teammates that use real tools, and teammates that ask each other for help.
 
 ## Start it
 
@@ -35,6 +35,28 @@ While changing the web app, run `pnpm dev` in `web/` beside the server and open 
 2. In the app, press **Invite people** and send the link.
 
 Run one copy of the server. Live updates pass through its memory, so a second copy wouldn't see them yet.
+
+## Passwords and Google sign-in
+
+**Forgotten passwords.** Name your mail server in `.env` (`CREWHATCH_SMTP_HOST`, `CREWHATCH_MAIL_FROM`, and usually a user and password), and people can ask for a link on the sign-in screen. It works once, for one hour. The mail server must offer encryption, unless it runs on the same machine.
+
+Without a mail server, whoever runs Crewhatch makes the link and passes it on:
+
+```sh
+docker compose exec crewhatch crewhatch reset-link person@example.com
+```
+
+Admins of a team can't make one in the app, because the link opens that person's private chats and other teams too. A new password signs the person out everywhere else. Computers connected for coding jobs stay connected.
+
+**Google.** The button shows once both settings are there:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/apis/credentials), create an OAuth client of the type "Web application".
+2. Add the redirect address `CREWHATCH_URL` + `/api/auth/google/callback`, for example `https://chat.example.com/api/auth/google/callback`.
+3. Put the client ID and secret in `.env` as `CREWHATCH_GOOGLE_ID` and `CREWHATCH_GOOGLE_SECRET`, then start again.
+
+Someone who already has a password signs in with it once to connect Google. With `CREWHATCH_SIGNUP=invite`, new people still need an invite link.
+
+To try both without accounts, run `go run ./e2e/fake-accounts` and start the server with `CREWHATCH_SMTP_HOST=127.0.0.1:4031`, `CREWHATCH_MAIL_FROM=crew@example.test`, `CREWHATCH_GOOGLE_ID=demo`, `CREWHATCH_GOOGLE_SECRET=demo` and `CREWHATCH_GOOGLE_ISSUER=http://127.0.0.1:4030`. Emails are printed in its window.
 
 ## Threads, files, search and notifications
 
@@ -102,7 +124,7 @@ When a teammate needs something another one handles, it asks. The Engineer gets 
 
 | Works now | Comes later |
 |---|---|
-| Accounts, teams, invite links, owner, admin, member and guest | Google sign-in, password reset |
+| Accounts, teams, invite links, owner, admin, member and guest, password reset, Google sign-in | Checking emails at sign-up, changing your email |
 | Seven AI teammates with 22 skills | The other 25 roles, editing roles in the app |
 | Channels, private channels, tags, private chats, threads, files, search, notifications, live updates | Pop-ups while the app is closed, teammates reading pictures and PDFs |
 | Built-in Excel files, tools with an MCP address, approvals, activity log | Browser sign-in (OAuth) for tools, personal connections, built-in team files, deleting Excel rows |
@@ -120,6 +142,10 @@ When a teammate needs something another one handles, it asks. The Engineer gets 
 | `CREWHATCH_SIGNUP` | `open` or `invite`. |
 | `CREWHATCH_SECRET` | Encrypts the keys of connected tools. At least 32 characters. |
 | `CREWHATCH_LOCAL_TOOLS` | Tool servers allowed inside your private network, as `host:port` with commas between. |
+| `CREWHATCH_SMTP_HOST` | Your mail server and port, such as `smtp.example.com:587`. Port 465 works too. |
+| `CREWHATCH_SMTP_USER`, `CREWHATCH_SMTP_PASSWORD` | Its login, if it needs one. |
+| `CREWHATCH_MAIL_FROM` | The address emails come from. Required with a mail server. |
+| `CREWHATCH_GOOGLE_ID`, `CREWHATCH_GOOGLE_SECRET` | Turn on Google sign-in. |
 | `CREWHATCH_MODEL` | The model's exact name. Required with a provider. |
 | `CREWHATCH_PROVIDER` | `anthropic`, `openai` or `standin`. Chosen from the keys if empty. |
 | `ANTHROPIC_API_KEY` | For Anthropic. |
@@ -139,10 +165,11 @@ internal/tools         the one way bots reach tools: rules, keys, approvals, Exc
 internal/jobs          coding jobs, server side
 internal/runner        coding jobs, on the person's computer
 internal/model         Anthropic, OpenAI format, and the stand-in
+internal/mail          the few emails it sends
 internal/db            schema and queries. Run `sqlc generate` after changing them.
 roles/                 one folder per AI teammate: role.yaml and its skills
 web/                   the web app
-e2e/                   a pretend model and a pretend HR tool, for testing without accounts
+e2e/                   a pretend model, HR tool, Google and mail server, for testing without accounts
 ```
 
 To add a teammate, copy a folder in `roles/` and edit it. The server checks every role when it starts and names any mistake.

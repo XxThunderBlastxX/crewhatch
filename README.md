@@ -19,7 +19,7 @@ Then open **Settings** and connect an AI provider. Until you do, teammates answe
 
 ### Without Docker
 
-You need Go 1.27, Node 22, pnpm 10 and PostgreSQL 16 with its standard extensions (search uses `pg_trgm`).
+You need Go 1.27, Bun 1.4 and PostgreSQL 16 with its standard extensions (search uses `pg_trgm`).
 
 ```sh
 make all runners
@@ -27,7 +27,7 @@ export DATABASE_URL=postgres://user:password@localhost:5432/crewhatch
 ./bin/crewhatch
 ```
 
-While changing the web app, run `pnpm dev` in `web/` beside the server and open http://localhost:5173.
+While changing the web app, run `bun dev` in `web/` beside the server and open http://localhost:5173.
 
 ## Connect an AI provider
 
@@ -43,7 +43,7 @@ You can connect several providers and switch between them. Keys are stored encry
 
 Keys in `.env` from earlier versions do nothing any more, so you can delete them there.
 
-To try it without an account, run `KEY=demo-key node e2e/fake-model.mjs`, start the server with `CREWHATCH_LOCAL_TOOLS=127.0.0.1:4010`, and connect `http://127.0.0.1:4010` in the Anthropic format with the key `demo-key`.
+To try it without an account, run `KEY=demo-key bun e2e/fake-model.mjs`, start the server with `CREWHATCH_LOCAL_TOOLS=127.0.0.1:4010`, and connect `http://127.0.0.1:4010` in the Anthropic format with the key `demo-key`.
 
 ## Share it with your team
 

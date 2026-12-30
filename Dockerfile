@@ -1,10 +1,9 @@
-FROM node:22-alpine AS web
+FROM oven/bun:1.4.5-alpine AS web
 WORKDIR /src/web
-RUN npm install -g pnpm@10.28.0
-COPY web/package.json web/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
+COPY web/package.json web/bun.lock ./
+RUN bun install --frozen-lockfile
 COPY web ./
-RUN pnpm build
+RUN bun run build
 
 FROM golang:1.27 AS go
 WORKDIR /src

@@ -53,9 +53,9 @@ function Open({ id, channel, settings }: { id: string; channel?: string; setting
   useEffect(() => {
     if (!w.data || !catalog.data) return;
     const unread = w.data.channels.filter((c) => c.kind === "dm" && c.top_seq > c.read_seq).length + notices;
-    const name = settings ? "Settings" : current?.kind === "channel" ? `#${current.name}` : w.data.name;
+    const name = settings ? "Settings" : current?.kind === "channel" ? `#${current.name}` : current ? w.data.bots.find((b) => current.bot_ids.includes(b.id))?.name ?? w.data.members.find((x) => x.id !== me.id && current.user_ids.includes(x.id))?.name ?? w.data.name : w.data.name;
     document.title = `${unread ? `(${unread}) ` : ""}${name} | Crewhatch`;
-  }, [w.data, catalog.data, current, settings, notices]);
+  }, [w.data, catalog.data, current, settings, notices, me.id]);
   const value = useMemo(() => (w.data && catalog.data ? { me, w: w.data, catalog: catalog.data, go } : null), [me, w.data, catalog.data, go]);
 
   if (w.error && !w.data)
@@ -82,7 +82,7 @@ function Open({ id, channel, settings }: { id: string; channel?: string; setting
     <Context.Provider value={value}>
       <div className="flex h-full overflow-hidden">
         <Sidebar current={current?.id ?? ""} settings={settings} open={menu} onClose={() => setMenu(false)} onOpen={go} />
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-paper md:my-2 md:mr-2 md:rounded-2xl md:border">
           {!up && <p role="status" className="bg-yolk px-4 py-1.5 text-center text-sm font-medium text-yolk-ink">Connection lost. Trying again. Your messages are kept.</p>}
           {current ? <ChannelView key={current.id} channel={current} thread={thread} target={m} onOpen={show} onMenu={() => setMenu(true)} /> : <Settings onMenu={() => setMenu(true)} />}
         </div>

@@ -25,21 +25,21 @@ export function Settings({ onMenu }: { onMenu: () => void }) {
   const connected = kinds.filter(have), others = kinds.filter((k) => !have(k));
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex items-center gap-3 border-b px-3 py-2.5 sm:px-5">
-        <button type="button" aria-label="Open the team menu" onClick={onMenu} className="rounded-lg p-1.5 hover:bg-nest md:hidden"><Menu size={20} /></button>
-        <div className="min-w-0"><h2 className="truncate font-display text-lg font-bold leading-tight">Settings</h2><p className="truncate text-sm text-soft">{w.name}</p></div>
+      <header className="flex items-center gap-3 border-b min-h-14 px-3 py-2 sm:px-5">
+        <button type="button" aria-label="Open the team menu" onClick={onMenu} className="icon -ml-1 md:hidden"><Menu size={20} /></button>
+        <div className="min-w-0"><h2 className="truncate text-lg font-bold leading-tight">Settings</h2><p className="truncate text-sm text-soft">{w.name}</p></div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
         <div className="mx-auto max-w-2xl">
           {!admin ? <p>Only owners and admins can change the team's settings.</p> : (
             <>
-              <h3 className="font-display text-xl font-bold">AI provider</h3>
+              <h3 className="text-xl font-bold">AI provider</h3>
               <p className="mt-1 text-soft">Your AI teammates think with a model from a provider. You pay the provider for what they use, so set a spending limit there first.</p>
               {q.isPending && <Waiting what="Loading" />}
               <Problem>{q.error && said(q.error)}</Problem>
               {q.data && (
                 <>
-                  <div role="status" className="mt-5 rounded-xl bg-leaf-wash p-4">
+                  <div role="status" className="mt-5 rounded-2xl bg-raised p-4">
                     {inUse
                       ? <p>Teammates use <b className="break-all">{q.data.model}</b> from {kinds.find((k) => k.id === inUse.kind)?.name}.</p>
                       : <p><b>No model yet.</b> Teammates give a fixed reply until you {connected.length ? "choose a model below." : "connect a provider."}</p>}
@@ -70,9 +70,9 @@ function Row({ kind, now, p, open, onOpen }: { kind: Kind; now: Providers; p?: P
   return (
     <li className="p-4">
       <div className="flex items-center gap-3">
-        <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-[10px] font-display font-bold text-white" style={{ background: kind.color }}>{kind.name[0]}</span>
+        <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-xl font-bold text-white" style={{ background: kind.color }}>{kind.name[0]}</span>
         <div className="min-w-0 flex-1">
-          <p className="font-medium">{kind.name}{used && <span className="ml-2 rounded-full bg-leaf-wash px-2 py-0.5 text-sm text-leaf">In use</span>}</p>
+          <p className="font-medium">{kind.name}{used && <span className="ml-2 rounded-full bg-nest px-2 py-0.5 text-sm text-leaf">In use</span>}</p>
           <p className="break-words text-sm text-soft">{used ? now.model : p?.kind === "custom" ? p.url : kind.what}</p>
         </div>
         <Button aria-expanded={open} aria-label={`${open ? "Close" : p ? "Manage" : "Connect"} ${kind.name}`} onClick={() => (open ? close() : onOpen(true))}>{open ? "Close" : p ? "Manage" : "Connect"}</Button>
@@ -119,7 +119,7 @@ function Connect({ kind, p, onDone, onCancel }: { kind: Kind; p?: Provider; onDo
       )}
       <div>
         <Field label={custom ? "Key, if it needs one" : `${kind.name} key`} name="key" type="password" required={!custom} autoComplete="off" autoFocus={!custom} hint="It is stored encrypted, and nobody can read it back." />
-        {kind.keys && <a href={kind.keys} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-leaf underline underline-offset-2">Get a key from {kind.name}<ExternalLink size={13} aria-hidden /></a>}
+        {kind.keys && <a href={kind.keys} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-sm link">Get a key from {kind.name}<ExternalLink size={13} aria-hidden /></a>}
       </div>
       <Problem>{go.error && said(go.error)}</Problem>
       <div className="flex gap-2">
@@ -155,7 +155,7 @@ function Pick({ p, now }: { p: Provider; now: Providers }) {
         <ul className="mt-2 max-h-64 divide-y overflow-y-auto rounded-xl border" aria-label="Models">
           {options.map((m) => (
             <li key={m}><label className="flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-nest">
-              <input type="radio" name="model" className="accent-(--leaf)" checked={picked === m} onChange={() => choose(m)} disabled={save.isPending} />
+              <input type="radio" name="model" checked={picked === m} onChange={() => choose(m)} disabled={save.isPending} />
               <span className="min-w-0 flex-1 break-all">{m}</span>
               {m === used ? <span className="text-sm text-leaf">In use</span> : m === typed && !chat.includes(m) && <span className="text-sm text-soft">As typed</span>}
             </label></li>

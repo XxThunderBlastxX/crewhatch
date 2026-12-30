@@ -4,6 +4,7 @@ name: HR
 title: People and policies
 handle: HR
 color: teal
+look: turtle
 recommended: false
 description: Looks after records, onboarding, time off and policies
 handles:

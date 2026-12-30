@@ -29,7 +29,7 @@ function Item({ f }: { f: FileInfo }) {
         </a>
       )}
       <div className="flex items-center gap-2 px-3 py-1.5">
-        {!f.kind && <FileText size={20} className="shrink-0 text-leaf" />}
+        {!f.kind && <FileText size={20} className="shrink-0 text-soft" />}
         <span className="min-w-0 flex-1 truncate text-sm" title={f.name}><span className="font-medium">{f.name}</span> <span className="text-soft">{size(f.size)}</span></span>
         <a href={`/api/files/${f.id}?download=1`} download={f.name} aria-label={`Download ${f.name}`} title="Download" className="rounded-md p-1 text-soft hover:bg-nest hover:text-ink"><Download size={15} /></a>
         {bin}

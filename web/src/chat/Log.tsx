@@ -52,7 +52,7 @@ export function Log({ label, count, older, target, found, onFound, stick, top, c
       el?.scrollIntoView({ block: "center" });
       stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 60;
       setAway(!stick.current);
-      el?.animate([{ background: "var(--leaf-wash)" }, { background: "var(--leaf-wash)", offset: 0.6 }, { background: "transparent" }], 2500);
+      el?.animate([{ background: "var(--yolk-wash)" }, { background: "var(--yolk-wash)", offset: 0.6 }, { background: "transparent" }], 2500);
       onFound();
     } else if (older && !load.isPending && !load.isError && tries.current.n < 25) {
       tries.current.n++;

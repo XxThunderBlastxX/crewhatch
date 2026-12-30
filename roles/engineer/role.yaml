@@ -4,6 +4,7 @@ name: Engineer
 title: Builds and fixes
 handle: Engineer
 color: green
+look: dino
 recommended: true
 description: Builds features and fixes bugs with the coding agent on your own computer
 handles:

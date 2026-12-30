@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { call, said, type Notice } from "../api";
-import { Button, Dialog, Egg, Face, Problem } from "../ui";
+import { Hatchling } from "../looks";
+import { Button, Dialog, Face, Problem } from "../ui";
 import { useTeam } from "./context";
 import { popups, useNotices, wordsFor } from "./notices";
 
@@ -31,7 +32,7 @@ function Item({ n, onClose }: { n: Notice; onClose: () => void }) {
   return (
     <li>
       <button type="button" onClick={() => { onClose(); go(n.channel_id, n.thread_id, n.message_id); }} className="flex w-full items-start gap-3 p-3 text-left hover:bg-nest">
-        <span className="w-8 shrink-0">{b ? <Egg color={role(b)?.color ?? ""} size={34} className="mx-auto" /> : <Face name={who} size={30} />}</span>
+        <span className="w-8 shrink-0">{b ? <Hatchling role={role(b)} size={34} className="mx-auto" /> : <Face name={who} size={30} />}</span>
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-baseline justify-between gap-x-3">
             <span className={n.read ? "" : "font-bold"}>{wordsFor(n, who)}{c?.kind === "channel" && ` in #${c.name}`}</span>
@@ -39,7 +40,7 @@ function Item({ n, onClose }: { n: Notice; onClose: () => void }) {
           </span>
           {n.body && <span className="line-clamp-2 text-sm text-soft wrap-anywhere">{n.body}</span>}
         </span>
-        {!n.read && <span className="mt-2 size-2 shrink-0 rounded-full bg-leaf"><span className="sr-only">unread</span></span>}
+        {!n.read && <span className="mt-2 size-2 shrink-0 rounded-full bg-yolk"><span className="sr-only">unread</span></span>}
       </button>
     </li>
   );

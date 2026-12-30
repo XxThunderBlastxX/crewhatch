@@ -1,5 +1,5 @@
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { notifyManager, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Refused, call, type FileInfo, type JobEvent, type Message, type Notice, type Workspace } from "./api";
 
 export type Page = { messages: Message[]; more: boolean; last_rev: number };
@@ -17,6 +17,34 @@ function store<T>(initial: T) {
 
 const partials = store<Record<string, string>>({});
 export const usePartial = (id: string) => useSyncExternalStore(partials.listen, () => partials.get()[id]);
+
+/** What a message says about the teammate behind it. */
+function doing(m: Message): [string | null, "working" | "asking"] | undefined {
+  const fresh = Date.now() - +new Date(m.created_at) < 24 * 3600_000; // nobody can approve it after a day
+  if (m.action) return m.action.status === "waiting" ? (fresh ? [m.bot_id, "asking"] : undefined) : ["approved", "running"].includes(m.action.status) ? [m.bot_id, "working"] : undefined;
+  if (m.job) return m.job.status === "proposed" ? (fresh ? [m.bot_id, "asking"] : undefined) : m.job.status === "running" ? [m.bot_id, "working"] : undefined;
+  if (m.request) return m.request.status === "working" ? [m.request.to_bot, "working"] : undefined;
+  return m.status === "working" ? [m.bot_id, "working"] : undefined;
+}
+
+/** The AI teammates that are at work or wait for a yes, in the chats opened so far. */
+export function useBusy() {
+  const qc = useQueryClient();
+  const text = useSyncExternalStore(
+    useCallback((l) => qc.getQueryCache().subscribe(notifyManager.batchCalls(l)), [qc]),
+    () => {
+      const busy = new Map<string, "working" | "asking">();
+      for (const kind of ["messages", "thread"])
+        for (const [, page] of qc.getQueriesData<Page>({ queryKey: [kind] }))
+          for (const m of page?.messages.slice(-50) ?? []) {
+            const [id, what] = doing(m) ?? [null, "working" as const];
+            if (id && busy.get(id) !== "asking") busy.set(id, what);
+          }
+      return JSON.stringify([...busy].sort());
+    },
+  );
+  return useMemo(() => new Map<string, "working" | "asking">(JSON.parse(text)), [text]);
+}
 
 type Outgoing = { channel_id: string; thread_id: string | null; body: string; files: FileInfo[] };
 export type Pending = Outgoing & { client_id: string; failed?: string };

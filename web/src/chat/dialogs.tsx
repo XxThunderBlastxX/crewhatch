@@ -3,7 +3,8 @@ import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { call, type Bot, type Channel } from "../api";
 import { RoleCard } from "../pages/NewTeam";
-import { Button, Dialog, Egg, Field, Problem } from "../ui";
+import { Hatchling } from "../looks";
+import { Button, Dialog, Field, Problem } from "../ui";
 import { Checks } from "./People";
 import { ToolRow } from "./ToolSetup";
 import { useTeam } from "./context";
@@ -11,7 +12,7 @@ import { useTeam } from "./context";
 export function CopyBox({ text, label }: { text: string; label: string }) {
   const [done, setDone] = useState(false);
   return (
-    <div className="flex items-stretch overflow-hidden rounded-[10px] border bg-nest">
+    <div className="flex items-stretch overflow-hidden rounded-xl border bg-nest">
       <code className="min-w-0 flex-1 overflow-x-auto whitespace-pre px-3 py-2 text-[13px]">{text}</code>
       <button
         type="button" aria-label={label} className="border-l px-3 hover:bg-line"
@@ -40,8 +41,8 @@ export function NewChannel({ onClose, onMade }: { onClose: () => void; onMade: (
         <fieldset className="space-y-2">
           <legend className="mb-1 font-medium">Who can read it</legend>
           {[[false, "Public", "Everyone on the team, and guests you add later"], [true, "Private", "Only you and the people you add. Admins can't see it either, unless you add them"]].map(([is, name, what]) => (
-            <label key={String(is)} className="flex gap-3 rounded-[10px] border p-3">
-              <input type="radio" name="who" checked={closed === is} onChange={() => setClosed(is as boolean)} className="mt-1 accent-(--leaf)" />
+            <label key={String(is)} className="flex gap-3 rounded-xl border p-3">
+              <input type="radio" name="who" checked={closed === is} onChange={() => setClosed(is as boolean)} className="mt-1" />
               <span><b className="block">{name}</b><span className="text-soft">{what}</span></span>
             </label>
           ))}
@@ -137,13 +138,13 @@ export function BotInfo({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   if (!r) return null;
   return (
     <Dialog title={bot.name} onClose={onClose} wide>
-      <div className="flex gap-4">
-        <Egg color={r.color} size={72} />
+      <div className="flex items-center gap-5">
+        <Hatchling role={r} size={84} egg className="mt-3" />
         <div><p>{r.description}.</p><p className="mt-1 text-soft">Tag <span className="mention">@{bot.handle}</span> in a channel, or message {bot.name} directly.</p></div>
       </div>
       <h3 className="mt-6 font-semibold">Skills</h3>
       <ul className="mt-2 grid gap-2 sm:grid-cols-2">
-        {r.skills.map((s) => <li key={s.name} className="rounded-[10px] border p-3"><b className="first-letter:uppercase inline-block">{s.name.replaceAll("-", " ")}</b><p className="text-sm text-soft">{s.description}</p></li>)}
+        {r.skills.map((s) => <li key={s.name} className="rounded-xl border p-3"><b className="first-letter:uppercase inline-block">{s.name.replaceAll("-", " ")}</b><p className="text-sm text-soft">{s.description}</p></li>)}
       </ul>
       <h3 className="mt-6 font-semibold">Tools</h3>
       <p className="text-sm text-soft">{admin ? "Connect the ones marked Needed and this teammate can do its full job." : "An owner or admin sets these up."}</p>

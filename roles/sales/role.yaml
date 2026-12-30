@@ -4,6 +4,7 @@ name: Sales
 title: Pipeline and follow-up
 handle: Sales
 color: violet
+look: octopus
 recommended: true
 description: Looks after the pipeline, follow-ups and proposals
 handles:

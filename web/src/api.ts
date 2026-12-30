@@ -1,5 +1,5 @@
 export type Role = {
-  id: string; name: string; title: string; handle: string; color: string; recommended: boolean;
+  id: string; name: string; title: string; handle: string; color: string; look: string; recommended: boolean;
   description: string; handles: string[]; asks: Record<string, string>; needs: string[]; extras: string[];
   rules: string[]; skills: { name: string; description: string }[];
 };

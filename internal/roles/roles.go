@@ -50,6 +50,7 @@ type Role struct {
 	Title       string            `yaml:"title" json:"title"`
 	Handle      string            `yaml:"handle" json:"handle"`
 	Color       string            `yaml:"color" json:"color"`
+	Look        string            `yaml:"look" json:"look"` // which animal it is, from web/src/looks.tsx
 	Recommended bool              `yaml:"recommended" json:"recommended"`
 	Description string            `yaml:"description" json:"description"`
 	Handles     []string          `yaml:"handles" json:"handles"`

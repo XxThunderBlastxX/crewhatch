@@ -43,7 +43,7 @@ export function ToolRow({ bot, tool: t }: { bot: Bot; tool: Tool }) {
       {admin && t.status === "chosen" && option && <Connect key={option.id} suggested={option.id === "custom-mcp" ? "" : option.name} pick={(id) => choose.mutateAsync({ option_id: option.id, connection_id: id })} />}
       {admin && ready && (
         <>
-          <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mt-2 flex items-center gap-1 text-sm font-medium text-leaf">
+          <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mt-2 flex items-center gap-1 text-sm font-medium">
             <ChevronRight size={16} className={`transition-transform ${open ? "rotate-90" : ""}`} />What {bot.name} may do
           </button>
           {open && <Detail path={path} name={bot.name} category={t.category} />}
@@ -66,7 +66,7 @@ function Connect({ suggested, pick }: { suggested: string; pick: (id: string) =>
     onSettled: () => qc.invalidateQueries({ queryKey: ["connections", w.id] }),
   });
   return (
-    <div className="mt-3 rounded-[10px] bg-nest p-3 sm:p-4">
+    <div className="mt-3 rounded-xl bg-nest p-3 sm:p-4">
       {old.length > 0 && (
         <div className="mb-4">
           <p className="font-medium">Use one that's already connected</p>
@@ -113,7 +113,7 @@ function Detail({ path, name, category }: { path: string; name: string; category
   return (
     <div className="mt-3 space-y-4">
       {d.workbook && <Workbook category={category} book={d.workbook} done={() => qc.invalidateQueries({ queryKey: key })} />}
-      <ul className="max-h-96 divide-y overflow-y-auto rounded-[10px] border">
+      <ul className="max-h-96 divide-y overflow-y-auto rounded-xl border">
         {d.actions.map((a) => (
           <li key={a.name} className="flex items-start justify-between gap-3 p-2.5">
             <div className="min-w-0"><p className="font-medium first-letter:uppercase">{a.title}</p><p className="line-clamp-2 text-sm text-soft">{a.changes ? "Can change things. " : "Only reads. "}{conn && a.description}</p></div>
@@ -128,7 +128,7 @@ function Detail({ path, name, category }: { path: string; name: string; category
       </ul>
       {d.private && (
         <label className="flex gap-3">
-          <input type="checkbox" className="mt-1 accent-(--leaf)" checked={d.shared} disabled={save.isPending} onChange={(e) => save.mutate({ ...d, shared: e.target.checked })} />
+          <input type="checkbox" className="mt-1" checked={d.shared} disabled={save.isPending} onChange={(e) => save.mutate({ ...d, shared: e.target.checked })} />
           <span><b className="block font-medium">Let the whole team use this, in any channel</b><span className="text-sm text-soft">When off, {name} only uses it for owners and admins, in a private chat.</span></span>
         </label>
       )}
@@ -151,7 +151,7 @@ function Workbook({ category, book, done }: { category: string; book: NonNullabl
   const file = useRef<HTMLInputElement>(null);
   const path = `/workspaces/${w.id}/workbooks/${category}`;
   const change = useMutation({ mutationFn: (f: File | null) => (f ? call("PUT", path, f) : call("POST", `${path}/undo`)), onSuccess: done });
-  const plain = "inline-flex items-center gap-2 rounded-[10px] border bg-raised px-3.5 py-2 font-medium hover:bg-nest";
+  const plain = "inline-flex items-center gap-2 rounded-xl border bg-raised px-3.5 py-2 font-medium hover:bg-nest";
   return (
     <div>
       <div className="flex flex-wrap gap-2">

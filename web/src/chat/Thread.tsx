@@ -24,11 +24,11 @@ export function Thread({ channel, id, target, onFound, onClose }: { channel: Cha
   return (
     <aside
       aria-label="Thread" onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented && !(e.target as Element).closest("dialog")) onClose(); }}
-      className="fixed inset-0 z-10 flex flex-col bg-paper lg:static lg:w-[26rem] lg:shrink-0 lg:border-l"
+      className="fixed inset-0 z-10 flex flex-col bg-paper lg:static lg:w-[25rem] lg:shrink-0 lg:border-l"
     >
-      <header className="flex items-center gap-3 border-b px-3 py-2.5 sm:px-5">
-        <div className="min-w-0 flex-1"><h2 className="font-display text-lg font-bold leading-tight">Thread</h2><p className="truncate text-sm text-soft">{dm ? `With ${dm.name}` : `In #${channel.name}`}</p></div>
-        <button type="button" aria-label="Close the thread" onClick={onClose} className="rounded-lg p-1.5 text-soft hover:bg-nest hover:text-ink"><X size={20} /></button>
+      <header className="flex items-center gap-3 border-b min-h-14 px-3 py-2 sm:px-5">
+        <div className="min-w-0 flex-1"><h2 className="text-lg font-bold leading-tight">Thread</h2><p className="truncate text-sm text-soft">{dm ? `With ${dm.name}` : `In #${channel.name}`}</p></div>
+        <button type="button" aria-label="Close the thread" onClick={onClose} className="icon"><X size={20} /></button>
       </header>
       <Log top label="Messages in this thread" count={list.length} target={page.data && target} found={list.some((m) => m.id === target)} onFound={onFound} stick={stick}>
         {page.isPending && <Waiting what="Loading the thread" />}
@@ -36,7 +36,7 @@ export function Thread({ channel, id, target, onFound, onClose }: { channel: Cha
         {page.data && (
           <>
             {list.slice(0, 1).map((m) => <Row key={m.id} m={m} />)}
-            <div className="my-3 flex items-center gap-3 px-3 text-sm text-soft sm:px-5">{page.data.more ? "Newest replies" : list.length > 1 ? "Replies" : "No replies yet"}<span className="h-px flex-1 bg-line" /></div>
+            <div className="mt-4 flex items-center gap-3 px-3 text-sm text-soft sm:px-5">{page.data.more ? "Newest replies" : list.length > 1 ? "Replies" : "No replies yet"}<span className="h-px flex-1 bg-line" /></div>
             {list.slice(1).map((m, i) => <Row key={m.id} m={m} before={i ? list[i] : { ...m, user_id: null, bot_id: null }} />)}
             {waiting.map((p) => <Unsent key={p.client_id} p={p} again={() => post(p.body, p.files, p.client_id)} />)}
           </>

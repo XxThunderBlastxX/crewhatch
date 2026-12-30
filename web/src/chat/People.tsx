@@ -36,7 +36,7 @@ export function Checks({ list, picked, onChange }: { list: Member[]; picked: str
       {list.map((m) => (
         <li key={m.id}>
           <label className="flex items-center gap-3 px-3 py-2 hover:bg-nest">
-            <input type="checkbox" className="accent-(--leaf)" checked={picked.includes(m.id)} onChange={(e) => onChange(e.target.checked ? [...picked, m.id] : picked.filter((x) => x !== m.id))} />
+            <input type="checkbox" checked={picked.includes(m.id)} onChange={(e) => onChange(e.target.checked ? [...picked, m.id] : picked.filter((x) => x !== m.id))} />
             <Face name={m.name} size={24} /><span className="min-w-0 flex-1 truncate">{m.name}</span>{m.role === "guest" && <span className="text-sm text-soft">Guest</span>}
           </label>
         </li>
@@ -109,8 +109,8 @@ export function TeamPeople({ onClose }: { onClose: () => void }) {
           ["admin", "Admin", "Can also add people and AI teammates, and choose tools"],
           ["guest", "Guest", "Someone from outside. Sees only the channels you pick, and can't use the team's tools or memory"],
         ].map(([id, name, what]) => (
-          <label key={id} className="flex gap-3 rounded-[10px] border p-3">
-            <input type="radio" name="role" checked={role === id} onChange={() => setRole(id!)} className="mt-1 accent-(--leaf)" />
+          <label key={id} className="flex gap-3 rounded-xl border p-3">
+            <input type="radio" name="role" checked={role === id} onChange={() => setRole(id!)} className="mt-1" />
             <span><b className="block">{name}</b><span className="text-soft">{what}</span></span>
           </label>
         ))}
@@ -120,7 +120,7 @@ export function TeamPeople({ onClose }: { onClose: () => void }) {
             <ul className="mt-1 max-h-48 divide-y overflow-y-auto rounded-xl border">
               {channels.map((c) => (
                 <li key={c.id}><label className="flex items-center gap-3 px-3 py-2 hover:bg-nest">
-                  <input type="checkbox" className="accent-(--leaf)" checked={where.includes(c.id)} onChange={(e) => setWhere(e.target.checked ? [...where, c.id] : where.filter((x) => x !== c.id))} />
+                  <input type="checkbox" checked={where.includes(c.id)} onChange={(e) => setWhere(e.target.checked ? [...where, c.id] : where.filter((x) => x !== c.id))} />
                   <span className="min-w-0 flex-1 truncate">#{c.name}</span>{c.private && <span className="text-sm text-soft">Private</span>}
                 </label></li>
               ))}

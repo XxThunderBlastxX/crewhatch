@@ -3,9 +3,10 @@ import { Link } from "@tanstack/react-router";
 import { Hash, Lock, Menu, Users } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { call, said, type Channel } from "../api";
-import { loadPage, merge, send, usePending, type Page } from "../live";
-import { Button, Egg, Face, Problem, Waiting } from "../ui";
-import { Composer } from "./Composer";
+import { loadPage, merge, send, useBusy, usePending, type Page } from "../live";
+import { Hatchling } from "../looks";
+import { Button, Face, Problem, Waiting } from "../ui";
+import { Composer, type Insert } from "./Composer";
 import { JobDialog } from "./JobDialog";
 import { Log } from "./Log";
 import { ChannelPeople } from "./People";
@@ -29,6 +30,8 @@ export function ChannelView({ channel, thread, target, onOpen, onMenu }: {
   const top = list.at(-1)?.seq ?? 0;
 
   const stick = useRef(true);
+  const insert = useRef<Insert>(() => {});
+  const busy = useBusy();
   const covered = !useWide() && !!thread;
   useSeen(channel, null, top, covered);
   const older = useCallback(async (many: boolean) => {
@@ -46,27 +49,28 @@ export function ChannelView({ channel, thread, target, onOpen, onMenu }: {
   return (
     <div className="flex min-h-0 flex-1">
     <main inert={covered} className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex items-center gap-3 border-b px-3 py-2.5 sm:px-5">
-        <button type="button" aria-label="Open the team menu" onClick={onMenu} className="rounded-lg p-1.5 hover:bg-nest md:hidden"><Menu size={20} /></button>
-        {dm ? (dm.bot ? <Egg color={role(dm.bot)?.color ?? ""} size={34} /> : <Face name={dm.name} size={30} />) : channel.private ? <Lock size={18} className="shrink-0 text-soft" aria-label="Private channel" /> : <Hash size={20} className="shrink-0 text-soft" />}
+      <header className="flex items-center gap-3 border-b min-h-14 px-3 py-2 sm:px-5">
+        <button type="button" aria-label="Open the team menu" onClick={onMenu} className="icon -ml-1 md:hidden"><Menu size={20} /></button>
+        {dm ? (dm.bot ? <Hatchling role={role(dm.bot)} size={36} mood={busy.get(dm.bot.id)} /> : <Face name={dm.name} size={30} />) : channel.private ? <Lock size={18} className="shrink-0 text-soft" aria-label="Private channel" /> : <Hash size={20} className="shrink-0 text-soft" />}
         <div className="min-w-0 flex-1">
-          <h2 className="truncate font-display text-lg font-bold leading-tight">{title}</h2>
-          <p className="truncate text-sm text-soft">{dm ? <span className="inline-flex items-center gap-1"><Lock size={12} />{dm.bot ? "Private between you and this bot" : "Private between the two of you"}</span> : <>{guests.length > 0 && !guest && <b className="font-semibold text-ink">{guests.length === 1 ? `${guests[0]!.name} is a guest here` : `${guests.length} guests read this`}{channel.topic && ". "}</b>}{channel.topic}</>}</p>
+          <h2 className="truncate text-lg font-bold leading-tight">{title}</h2>
+          <p className="truncate text-sm text-soft">{dm ? <span className="inline-flex items-center gap-1"><Lock size={12} />{dm.bot ? `${{ working: "Working. ", asking: "Needs a yes. ", idle: "" }[busy.get(dm.bot.id) ?? "idle"]}Private between you and ${dm.name}` : "Private between the two of you"}</span> : <>{guests.length > 0 && !guest && <b className="font-semibold text-ink">{guests.length === 1 ? `${guests[0]!.name} is a guest here` : `${guests.length} guests read this`}{channel.topic && ". "}</b>}{channel.topic}</>}</p>
         </div>
-        {!dm && <button type="button" onClick={() => setDialog("people")} aria-label={`People in this channel, ${people.length}`} title="People in this channel" className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-soft hover:bg-nest hover:text-ink"><Users size={18} />{people.length}</button>}
+        {!dm && <button type="button" onClick={() => setDialog("people")} aria-label={`People in this channel, ${people.length}`} title="People in this channel" className="flex shrink-0 items-center gap-1.5 icon flex! px-2.5"><Users size={18} />{people.length}</button>}
         {dm?.bot && <Button onClick={() => setDialog("bot")}>{{ ready: "Skills and tools", needs_setup: "Set up tools", limited: "Fix tools" }[dm.bot.state]}</Button>}
       </header>
-      {!w.model.real && <p className="border-b bg-leaf-wash px-3 py-2 text-sm sm:px-5">Teammates give a fixed reply, because this team has no AI provider yet. {admin ? <Link to="/w/$workspace/settings" params={{ workspace: w.id }} className="font-medium text-leaf underline underline-offset-2">Set one up</Link> : "An admin can set one up."}</p>}
-      {w.warnings.map((x) => <p key={x} role="status" className="border-b bg-leaf-wash px-3 py-2 text-sm sm:px-5">{x} You can change it under Usage and limits.</p>)}
+      {!w.model.real && <p className="border-b bg-yolk-wash px-3 py-2 text-sm sm:px-5">Teammates give a fixed reply, because this team has no AI provider yet. {admin ? <Link to="/w/$workspace/settings" params={{ workspace: w.id }} className="link">Set one up</Link> : "An admin can set one up."}</p>}
+      {w.warnings.map((x) => <p key={x} role="status" className="border-b bg-yolk-wash px-3 py-2 text-sm sm:px-5">{x} You can change it under Usage and limits.</p>)}
 
       <Log label={`Messages in ${title}`} count={list.length} older={page.data?.more ? older : undefined} target={page.data && !thread ? target : undefined} found={list.some((m) => m.id === target)} onFound={onFound} stick={stick}>
         {page.isPending && <Waiting what="Loading messages" />}
         {page.error && <div className="p-6 text-center"><Problem>{said(page.error)}</Problem><Button className="mt-3" onClick={() => page.refetch()}>Try again</Button></div>}
-        {page.data && !list.length && !waiting.length && <Empty channel={channel} />}
+        {page.data && !list.length && !waiting.length && <Empty channel={channel} insert={insert} />}
         {list.map((m, i) => <Row key={m.id} m={m} before={list[i - 1]} onThread={() => onOpen(m.id)} />)}
         {waiting.map((p) => <Unsent key={p.client_id} p={p} again={() => send(qc, w.id, { channel_id: channel.id, thread_id: null, body: p.body, files: p.files }, p.client_id)} />)}
       </Log>
       <Composer
+        insert={insert}
         channel={channel.id}
         placeholder={dm ? `Message ${dm.name}` : `Message #${channel.name}. Type @ to tag a teammate`}
         draftKey={`draft:${channel.id}`}
@@ -83,16 +87,28 @@ export function ChannelView({ channel, thread, target, onOpen, onMenu }: {
   );
 }
 
-function Empty({ channel }: { channel: Channel }) {
-  const { other, role } = useTeam();
+/** A new chat: who it is with, and ways to begin. */
+function Empty({ channel, insert }: { channel: Channel; insert: React.RefObject<Insert> }) {
+  const { w, other, role } = useTeam();
   const o = channel.kind === "dm" ? other(channel) : null;
   const r = o?.bot && role(o.bot);
+  const start = "inline-flex items-center gap-2 rounded-full border bg-raised px-3.5 py-2 text-left hover:bg-nest";
   return (
-    <div className="m-auto max-w-md p-6 text-center">
-      {r && <Egg color={r.color} size={96} className="mx-auto" />}
-      <p className="mt-4 font-display text-xl font-bold">{r ? `Say hi to ${r.name}` : o ? `This is the start of your chat with ${o.name}` : `This is the start of #${channel.name}`}</p>
-      {r && <><p className="mt-1 text-soft">Good things to ask about:</p><ul className="mt-1">{r.handles.map((h) => <li key={h}>{h}</li>)}</ul></>}
-      {!o && <p className="mt-1 text-soft">{channel.private ? "Only the people in it can read it." : "Everyone on the team can read it."} Tag an AI teammate to bring them in.</p>}
+    <div className="m-auto max-w-xl p-6 text-center">
+      {r && <Hatchling role={r} size={120} egg className="mx-auto mt-6" />}
+      <h3 className="mt-5 text-2xl font-bold">{r ? `Say hi to ${r.name}` : o ? `This is the start of your chat with ${o.name}` : `This is the start of #${channel.name}`}</h3>
+      {r && (
+        <>
+          <p className="mt-1 text-soft">{r.description}. Start with one of these, or just write.</p>
+          <ul className="mt-5 flex flex-wrap justify-center gap-2">{r.handles.map((h) => <li key={h}><button type="button" className={start} onClick={() => insert.current(`I need help with ${h[0]!.toLowerCase()}${h.slice(1)}: `)}>{h}</button></li>)}</ul>
+        </>
+      )}
+      {!o && (
+        <>
+          <p className="mt-1 text-soft">{channel.private ? "Only the people in it can read it." : "Everyone on the team can read it."} Tag an AI teammate to bring them in.</p>
+          <ul className="mt-5 flex flex-wrap justify-center gap-2">{w.bots.map((b) => <li key={b.id}><button type="button" className={start} onClick={() => insert.current({ id: b.id, label: b.handle })}><Hatchling role={role(b)} size={24} />{b.name}</button></li>)}</ul>
+        </>
+      )}
     </div>
   );
 }

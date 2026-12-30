@@ -27,7 +27,7 @@ export function ActionCard({ action: a }: { action: Action }) {
   const waiting = a.status === "waiting";
   const old = waiting && Date.now() - +new Date(a.created_at) > 24 * 3600_000;
   return (
-    <article aria-label={`Action: ${title}`} className={`mt-1 max-w-2xl rounded-xl border bg-raised p-4 ${waiting && !old ? "border-yolk" : ""}`}>
+    <article aria-label={`Action: ${title}`} className={`mt-1 max-w-2xl rounded-2xl border bg-raised p-4 ${waiting && !old ? "border-yolk" : ""}`}>
       <div className="flex flex-wrap items-center gap-x-2 text-sm">
         {live && <Loader size={15} className="animate-spin text-leaf" />}
         <b className={a.status === "failed" ? "text-alarm" : a.status === "done" || live ? "text-leaf" : ""}>{old ? "Too old to approve" : actionWords[a.status]}</b>

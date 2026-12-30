@@ -8,7 +8,6 @@
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
-    "@fontsource-variable/bricolage-grotesque": "6.0.2",
     "@fontsource-variable/figtree": "6.0.0",
     "@tanstack/react-query": "5.109.0",
     "@tanstack/react-router": "1.172.1",

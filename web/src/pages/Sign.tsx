@@ -7,11 +7,11 @@ import { Button, Field, Problem, Waiting, Wordmark } from "../ui";
 
 export function Front({ title, lead, children }: { title: string; lead?: ReactNode; children: ReactNode }) {
   return (
-    <main className="grid min-h-full place-items-center bg-nest p-4">
+    <main className="grid min-h-full place-items-center p-4">
       <div className="w-full max-w-md">
         <div className="mb-5"><Wordmark /></div>
-        <div className="rounded-2xl border bg-paper p-6 sm:p-8">
-          <h1 className="font-display text-2xl font-bold">{title}</h1>
+        <div className="rounded-3xl border bg-paper p-6 sm:p-8">
+          <h1 className="text-2xl font-bold">{title}</h1>
           {lead && <p className="mt-1 text-soft">{lead}</p>}
           <div className="mt-6">{children}</div>
         </div>
@@ -46,7 +46,7 @@ const googleAddress = (invite?: string) => "/api/auth/google" + (invite ? `?invi
 function GoogleButton({ invite }: { invite?: string }) {
   return (
     <>
-      <a href={googleAddress(invite)} className="flex w-full items-center justify-center gap-2 rounded-[10px] border bg-raised px-3.5 py-2 font-medium hover:bg-nest">
+      <a href={googleAddress(invite)} className="flex w-full items-center justify-center gap-2 rounded-full border bg-raised px-3.5 py-2 font-medium hover:bg-nest">
         <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden>
           <path fill="#EA4335" d="M24 9.5c3.540 0 6.710 1.220 9.210 3.600l6.850-6.850C35.900 2.380 30.470 0 24 0 14.620 0 6.510 5.380 2.560 13.220l7.980 6.190C12.430 13.720 17.740 9.500 24 9.500z" />
           <path fill="#4285F4" d="M46.980 24.550c0-1.570-.150-3.090-.380-4.550H24v9.020h12.940c-.580 2.960-2.260 5.480-4.780 7.180l7.730 6c4.510-4.180 7.090-10.360 7.090-17.650z" />
@@ -78,7 +78,7 @@ export function SignForm({ mode, invite, onDone }: { mode: "in" | "up"; invite?:
   });
   return (
     <>
-      {trouble && <p role="alert" className="mb-5 rounded-[10px] border bg-nest p-3">{trouble.text}</p>}
+      {trouble && <p role="alert" className="mb-5 rounded-xl border bg-nest p-3">{trouble.text}</p>}
       {options.data?.google && !connect && <GoogleButton invite={invite} />}
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); go.mutate(new FormData(e.currentTarget)); }}>
         {mode === "up" && <Field label="Your name" name="name" autoComplete="name" required maxLength={60} autoFocus />}
@@ -88,7 +88,7 @@ export function SignForm({ mode, invite, onDone }: { mode: "in" | "up"; invite?:
           autoComplete={mode === "in" ? "current-password" : "new-password"}
           minLength={mode === "up" ? 10 : undefined} hint={mode === "up" ? "At least 10 characters" : undefined}
         />
-        {mode === "in" && <p className="-mt-2 text-sm"><Link to="/forgot" className="font-medium text-leaf underline underline-offset-2">Forgot your password?</Link></p>}
+        {mode === "in" && <p className="-mt-2 text-sm"><Link to="/forgot" className="link">Forgot your password?</Link></p>}
         <Problem>{go.error?.message}</Problem>
         <Button type="submit" look="main" className="w-full" disabled={go.isPending}>{connect ? "Sign in and connect Google" : mode === "in" ? "Sign in" : "Create account"}</Button>
       </form>
@@ -117,7 +117,7 @@ export function Sign({ mode }: { mode: "in" | "up" }) {
       <SignForm key={mode} mode={mode} onDone={() => navigate({ to: "/" })} />
       <p className="mt-5 text-soft">
         {mode === "in" ? "New here? " : "Have an account? "}
-        <Link to={mode === "in" ? "/sign-up" : "/sign-in"} className="font-medium text-leaf underline underline-offset-2">
+        <Link to={mode === "in" ? "/sign-up" : "/sign-in"} className="link">
           {mode === "in" ? "Create an account" : "Sign in"}
         </Link>
       </p>
@@ -125,7 +125,7 @@ export function Sign({ mode }: { mode: "in" | "up" }) {
   );
 }
 
-const backToSignIn = <p className="mt-5"><Link to="/sign-in" className="font-medium text-leaf underline underline-offset-2">Back to sign in</Link></p>;
+const backToSignIn = <p className="mt-5"><Link to="/sign-in" className="link">Back to sign in</Link></p>;
 
 export function Forgot() {
   const options = useOptions();
@@ -178,7 +178,7 @@ function NewPassword({ token }: { token: string }) {
   if (!token || gone) return (
     <Front title="This link doesn't work">
       <p>{set.error?.message ?? "Part of the link is missing. Copy all of it, or ask for a new one."}</p>
-      <p className="mt-5"><Link to="/forgot" className="font-medium text-leaf underline underline-offset-2">Get a new link</Link></p>
+      <p className="mt-5"><Link to="/forgot" className="link">Get a new link</Link></p>
     </Front>
   );
   return (

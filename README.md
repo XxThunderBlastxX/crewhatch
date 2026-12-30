@@ -182,6 +182,7 @@ internal/providers     which provider and model each team uses
 internal/mail          the few emails it sends
 internal/db            schema and queries. Run `sqlc generate` after changing them.
 roles/                 one folder per AI teammate: role.yaml and its skills
+web/src/looks.tsx      the animal each teammate is drawn as, named by `look` in role.yaml
 web/                   the web app
 e2e/                   a pretend model, HR tool, Google and mail server, for testing without accounts
 ```

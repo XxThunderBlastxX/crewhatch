@@ -4,6 +4,7 @@ name: CTO
 title: Technical direction
 handle: CTO
 color: blue
+look: penguin
 recommended: true
 description: Makes technical plans, weighs trade-offs and reviews big changes
 handles:

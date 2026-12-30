@@ -7,10 +7,11 @@ import Placeholder from "@tiptap/extension-placeholder";
 import Text from "@tiptap/extension-text";
 import { EditorContent, Extension, useEditor } from "@tiptap/react";
 import type { SuggestionProps } from "@tiptap/suggestion";
-import { Loader, Paperclip, SendHorizontal, SquareTerminal, X } from "lucide-react";
+import { ArrowUp, AtSign, Loader, Paperclip, SquareTerminal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { call, said, type FileInfo } from "../api";
-import { Egg, Face, Problem } from "../ui";
+import { call, said, type FileInfo, type Role } from "../api";
+import { Hatchling } from "../looks";
+import { Face, Problem } from "../ui";
 import { size } from "./Files";
 import { useTeam } from "./context";
 
@@ -18,9 +19,11 @@ type Upload = { key: number; name: string; size: number; done?: FileInfo; proble
 let uploads = 0;
 const most = { files: 10, bytes: 25 << 20 };
 
-type Pick = { id: string; label: string; color?: string; title?: string };
+type Pick = { id: string; label: string; role?: Role; title?: string };
+/** Puts text or a tag into the box, for a person to finish and send. */
+export type Insert = (what: string | { id: string; label: string }) => void;
 
-export function Composer({ channel, placeholder, draftKey, onSend, onJob }: { channel: string; placeholder: string; draftKey: string; onSend: (body: string, files: FileInfo[]) => void; onJob?: () => void }) {
+export function Composer({ channel, placeholder, draftKey, onSend, onJob, insert }: { insert?: React.RefObject<Insert>; channel: string; placeholder: string; draftKey: string; onSend: (body: string, files: FileInfo[]) => void; onJob?: () => void }) {
   const { w, me, role, inside } = useTeam();
   const [menu, setMenu] = useState<{ items: Pick[]; at: number; pick: (p: Pick) => void } | null>(null);
   const [empty, setEmpty] = useState(true);
@@ -45,7 +48,7 @@ export function Composer({ channel, placeholder, draftKey, onSend, onJob }: { ch
   now.current.menu = menu;
   Object.assign(now.current, { onSend, add, busy, ready });
   now.current.people = [
-    ...w.bots.map((b) => ({ id: b.id, label: b.handle, color: role(b)?.color, title: role(b)?.title })),
+    ...w.bots.map((b) => ({ id: b.id, label: b.handle, role: role(b), title: role(b)?.title })),
     ...inside(w.channels.find((c) => c.id === channel)!).filter((m) => m.id !== me.id).map((m) => ({ id: m.id, label: m.name })),
   ];
 
@@ -105,6 +108,21 @@ export function Composer({ channel, placeholder, draftKey, onSend, onJob }: { ch
   });
   const ref = useRef(editor);
   useEffect(() => { ref.current = editor; }, [editor]);
+  useEffect(() => {
+    if (!insert) return;
+    insert.current = (what) => {
+      const e = ref.current;
+      e?.chain().insertContentAt(e.state.doc.content.size - 1, typeof what === "string" ? { type: "text", text: what } : [{ type: "mention", attrs: what }, { type: "text", text: " " }]).focus("end").run();
+    };
+  }, [insert]);
+  function tag() {
+    const e = ref.current;
+    if (!e) return;
+    const { $from } = e.state.selection;
+    // A tag only starts after a space.
+    const glued = /\S$/.test($from.parent.textBetween(0, $from.parentOffset, undefined, "x"));
+    e.chain().focus().insertContent(glued ? " @" : "@").run();
+  }
   function submit() {
     const e = ref.current;
     const body = e?.getText({ blockSeparator: "\n" }).trim();
@@ -116,19 +134,19 @@ export function Composer({ channel, placeholder, draftKey, onSend, onJob }: { ch
     e.commands.focus();
   }
   return (
-    <div className="relative px-3 pb-3 sm:px-5 sm:pb-5">
+    <div className="relative mx-auto w-full max-w-4xl px-3 pb-3 sm:px-5 sm:pb-4">
       {menu && (
-        <ul role="listbox" aria-label="Tag a teammate" className="absolute bottom-full left-3 z-10 mb-1 w-72 max-w-[calc(100%-1.5rem)] overflow-hidden rounded-xl border bg-raised p-1 shadow-xl sm:left-5">
+        <ul role="listbox" aria-label="Tag a teammate" className="absolute bottom-full left-3 z-10 mb-1 w-72 max-w-[calc(100%-1.5rem)] overflow-hidden rounded-2xl border bg-raised p-1.5 shadow-xl sm:left-5">
           {menu.items.map((p, i) => (
-            <li key={p.id} role="option" aria-selected={i === menu.at} onMouseDown={(e) => { e.preventDefault(); menu.pick(p); }} onMouseEnter={() => setMenu({ ...menu, at: i })} className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 ${i === menu.at ? "bg-leaf-wash" : ""}`}>
-              {p.color ? <Egg color={p.color} size={28} /> : <Face name={p.label} size={22} />}
+            <li key={p.id} role="option" aria-selected={i === menu.at} onMouseDown={(e) => { e.preventDefault(); menu.pick(p); }} onMouseEnter={() => setMenu({ ...menu, at: i })} className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 ${i === menu.at ? "bg-nest" : ""}`}>
+              {p.role ? <Hatchling role={p.role} size={28} /> : <Face name={p.label} size={22} />}
               <span className="font-medium">{p.label}</span><span className="min-w-0 truncate text-sm text-soft">{p.title}</span>
             </li>
           ))}
         </ul>
       )}
       <div
-        className={`rounded-2xl border bg-raised focus-within:border-leaf ${over ? "border-leaf bg-leaf-wash" : ""}`}
+        className={`rounded-3xl border bg-raised transition-colors focus-within:border-edge ${over ? "border-yolk bg-yolk-wash" : ""}`}
         onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setOver(true); } }}
         onDragLeave={() => setOver(false)}
         onDrop={(e) => { setOver(false); if (e.dataTransfer.files.length) { e.preventDefault(); add(e.dataTransfer.files); } }}
@@ -137,7 +155,7 @@ export function Composer({ channel, placeholder, draftKey, onSend, onJob }: { ch
           <ul aria-label="Files to send" className="flex flex-wrap gap-2 px-3 pt-3">
             {files.map((f) => (
               <li key={f.key} className="flex max-w-full items-center gap-2 rounded-lg border bg-paper py-1 pl-2.5 pr-1 text-sm">
-                {!f.done && !f.problem && <Loader size={14} className="shrink-0 animate-spin text-leaf" aria-label="Uploading" />}
+                {!f.done && !f.problem && <Loader size={14} className="shrink-0 animate-spin text-soft" aria-label="Uploading" />}
                 <span className="min-w-0 truncate"><span className="font-medium">{f.name}</span> <span className="text-soft">{size(f.size)}</span></span>
                 <Problem>{f.problem}</Problem>
                 <button type="button" aria-label={`Remove ${f.name}`} onClick={() => { if (f.done) call("DELETE", `/files/${f.done.id}`).catch(() => {}); setFiles((all) => all.filter((x) => x.key !== f.key)); }} className="shrink-0 rounded-md p-1 text-soft hover:bg-nest hover:text-ink"><X size={14} /></button>
@@ -146,13 +164,14 @@ export function Composer({ channel, placeholder, draftKey, onSend, onJob }: { ch
           </ul>
         )}
         <EditorContent editor={editor} />
-        <div className="flex items-center justify-between gap-2 px-2 pb-2">
+        <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
           <div className="flex items-center gap-1">
           <input ref={picker} type="file" multiple hidden onChange={(e) => { add(e.target.files ?? []); e.target.value = ""; }} />
-          <button type="button" onClick={() => picker.current?.click()} disabled={files.length >= most.files} aria-label="Add files" title="Add files" className="rounded-lg p-1.5 text-soft hover:bg-nest hover:text-ink disabled:opacity-50"><Paperclip size={17} /></button>
-          {onJob && <button type="button" onClick={onJob} className="inline-flex items-center gap-2 rounded-lg px-2 py-1 text-sm font-medium text-soft hover:bg-nest hover:text-ink"><SquareTerminal size={17} />Start a coding job</button>}
+          <button type="button" onClick={() => picker.current?.click()} disabled={files.length >= most.files} aria-label="Add files" title="Add files" className="icon disabled:opacity-50"><Paperclip size={18} /></button>
+          <button type="button" onClick={tag} aria-label="Tag a teammate" title="Tag a teammate" className="icon"><AtSign size={18} /></button>
+          {onJob && <button type="button" onClick={onJob} className="icon flex! gap-2 px-2.5 text-sm font-medium"><SquareTerminal size={17} />Start a coding job</button>}
           </div>
-          <button type="button" aria-label="Send" onClick={submit} disabled={busy || (empty && !ready.length)} className="rounded-lg bg-yolk p-2 text-yolk-ink disabled:bg-nest disabled:text-soft"><SendHorizontal size={18} /></button>
+          <button type="button" aria-label="Send" onClick={submit} disabled={busy || (empty && !ready.length)} className="grid size-9 place-items-center rounded-full bg-ink text-void transition-colors hover:bg-ink/85 disabled:bg-nest disabled:text-soft"><ArrowUp size={19} strokeWidth={2.4} /></button>
         </div>
       </div>
     </div>

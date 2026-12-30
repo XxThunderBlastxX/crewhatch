@@ -4,6 +4,7 @@ name: Chief of Staff
 title: Keeps the team moving
 handle: ChiefofStaff
 color: amber
+look: owl
 recommended: true
 description: Sends work to the right teammate and tracks owners and dates
 handles:

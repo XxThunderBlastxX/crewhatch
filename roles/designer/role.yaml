@@ -4,6 +4,7 @@ name: Designer
 title: Screens and flows
 handle: Designer
 color: pink
+look: peacock
 recommended: true
 description: Designs screens and flows and hands them to engineering
 handles:

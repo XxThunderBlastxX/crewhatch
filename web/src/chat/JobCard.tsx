@@ -34,7 +34,7 @@ export function JobCard({ job }: { job: Job }) {
   useEffect(() => { if (live) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [events.data, live]);
   const files = job.diffstat.split("\n").at(-1)?.trim();
   return (
-    <article aria-label={`Coding job: ${job.task.split("\n")[0]}`} className="mt-1 max-w-2xl overflow-hidden rounded-xl border bg-raised">
+    <article aria-label={`Coding job: ${job.task.split("\n")[0]}`} className="mt-1 max-w-2xl overflow-hidden rounded-2xl border bg-raised">
       <div className="p-4">
         <div className="flex flex-wrap items-center gap-x-2 text-sm">
           {live && <Loader size={15} className="animate-spin text-leaf" />}

@@ -3,7 +3,8 @@ import { Bookmark, Loader, Square } from "lucide-react";
 import { useState } from "react";
 import { call, said, type BotRequest, type Message, type Note, type Task } from "../api";
 import { usePartial } from "../live";
-import { Button, Egg, Problem } from "../ui";
+import { Hatchling } from "../looks";
+import { Button, Problem } from "../ui";
 import { Text } from "./Text";
 import { useTeam } from "./context";
 
@@ -23,7 +24,7 @@ export function RequestCard({ m, request: q }: { m: Message; request: BotRequest
   const answer = live ? partial ?? "" : q.answer;
   const long = !live && (answer.length > 600 || answer.split("\n").length > 10);
   return (
-    <article aria-label={`${from} asked ${name}`} className="mt-1 max-w-2xl rounded-xl border bg-raised p-4">
+    <article aria-label={`${from} asked ${name}`} className="mt-1 max-w-2xl rounded-2xl border bg-raised p-4">
       <div className="flex flex-wrap items-center gap-x-2 text-sm">
         {live && <Loader size={15} className="animate-spin text-leaf" />}
         <b className={q.status === "failed" ? "text-alarm" : live || q.status === "done" ? "text-leaf" : ""}>
@@ -49,7 +50,7 @@ export function RequestCard({ m, request: q }: { m: Message; request: BotRequest
       )}
       {answer && (
         <div className="mt-3 flex gap-2.5 border-t pt-3">
-          {to && <Egg color={role(to)?.color ?? ""} size={26} />}
+          {to && <Hatchling role={role(to)} size={28} mood={live ? "working" : q.status === "failed" ? "failed" : q.status === "question" ? "asking" : "idle"} />}
           <div className={`min-w-0 flex-1 ${q.status === "failed" ? "text-alarm" : ""}`}>
             <div className={long && !all ? "max-h-48 overflow-hidden mask-b-from-60%" : ""}><Text>{answer}</Text></div>
             {long && <Button look="quiet" className="-ml-3 mt-1 text-sm" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show less" : "Show all"}</Button>}

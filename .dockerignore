@@ -4,3 +4,4 @@ bin
 runners
 web/node_modules
 web/dist
+desktop

@@ -1,0 +1,22 @@
+[package]
+name = "crewhatch-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# GPUI and its kit move together, so the version is exact.
+gpui-kit = { version = "=1.2.0", features = ["profiler"] }
+
+[features]
+# Lets a script click and type in the window. Only for testing.
+drive = ["gpui-kit/driver-in-release"]
+
+[profile.dev]
+debug = false
+incremental = false
+[profile.dev.package."*"]
+opt-level = 2
+[profile.release]
+debug = false
+strip = true

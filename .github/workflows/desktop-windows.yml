@@ -1,0 +1,64 @@
+# Opens the desktop trial on Windows, types in it and keeps pictures of it.
+# Windows minutes cost double in a private repository, so this only runs when
+# the desktop folder changes.
+name: Desktop on Windows
+
+on:
+  push:
+    paths: ["desktop/**", ".github/workflows/desktop-windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  open:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: cargo build --release --locked --features drive
+
+      - name: Open it and type
+        run: |
+          mkdir -p shots
+          # A picture of the whole screen too, to see what a person would see.
+          (sleep 9; powershell -NoProfile -Command '
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $p = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($p).CopyFromScreen(0, 0, 0, 0, $p.Size)
+            $p.Save("$PWD\shots\screen.png")') &
+          GPUI_KIT_DRIVER_FOREGROUND=1 GPUI_KIT_DRIVER=stdin timeout 90 ./target/release/crewhatch-desktop.exe < trial.txt 2>&1 | tee shots/typing.txt
+          wait
+          ! grep '"ok":false' shots/typing.txt
+          grep -qF '"value":"hello @Engineer can you check नमस्ते दुनिया"' shots/typing.txt
+          grep -qF '"value":"hello @Engineer can you check नमस्ते दुनिया\nhello @Engineer can you check नमस्ते दुनिया"' shots/typing.txt
+          grep -qF '"value":""' shots/typing.txt
+          grep -qF 'sent "@Designerplease look at this" tags ["Designer"]' shots/typing.txt
+
+      # These machines have no graphics card, so this shows that scrolling works
+      # and not how fast it is on a real computer.
+      - name: Scroll
+        run: |
+          TRIAL=scroll timeout 60 ./target/release/crewhatch-desktop.exe 2>&1 | tee shots/scroll.txt
+          grep -q 'frames ' shots/scroll.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows
+          path: desktop/shots
+          retention-days: 14

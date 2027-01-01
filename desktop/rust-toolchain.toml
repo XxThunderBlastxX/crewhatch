@@ -1,0 +1,5 @@
+# GPUI follows the newest Rust. This applies to this folder only.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

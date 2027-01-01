@@ -1,0 +1,64 @@
+//! The Crewhatch desktop app. It talks to the same server as the web app and
+//! shows the same chats, without a browser.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod history;
+mod keep;
+mod look;
+mod server;
+mod sign_in;
+mod team;
+mod text;
+mod types;
+
+use gpui_kit::component::input;
+use gpui_kit::*;
+
+gpui_kit::actions!(crewhatch, [Quit]);
+
+fn main() {
+    gpui_kit::application().with_assets(look::Assets).run(|cx| {
+        gpui_kit::init(cx);
+        look::set(cx);
+        cx.activate(true);
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        let quit = if cfg!(target_os = "macos") {
+            "cmd-q"
+        } else {
+            "ctrl-q"
+        };
+        cx.bind_keys([KeyBinding::new(quit, Quit, None)]);
+        // Without an Edit menu a Mac doesn't pass copy and paste on.
+        cx.set_menus([
+            Menu::new("Crewhatch").items([MenuItem::action("Quit Crewhatch", Quit)]),
+            Menu::new("Edit").items([
+                MenuItem::os_action("Undo", input::Undo, OsAction::Undo),
+                MenuItem::os_action("Redo", input::Redo, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action("Cut", input::Cut, OsAction::Cut),
+                MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
+                MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
+                MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+            ]),
+        ]);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                size(px(1100.), px(780.)),
+                cx,
+            ))),
+            window_min_size: Some(size(px(720.), px(480.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Crewhatch".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| app::App::new(window, cx))
+        })
+        .detach_and_log_err(cx);
+    });
+}

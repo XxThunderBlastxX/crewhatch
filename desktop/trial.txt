@@ -1,0 +1,35 @@
+# What the trial types:
+#   GPUI_KIT_DRIVER=stdin cargo run --release --example trial --features drive,profiler < trial.txt
+# It uses the real clipboard.
+wait 2000
+click role:multilinetextinput
+type hello @eng
+frame 2
+key enter
+type can you check नमस्ते दुनिया
+frame 2
+find role:multilinetextinput
+key secondary-a
+key secondary-c
+key right
+key shift-enter
+key secondary-v
+frame 2
+find role:multilinetextinput
+screenshot shots/window.png
+wait 6000
+key secondary-a
+key backspace
+type @des
+key enter
+key backspace
+key backspace
+frame 1
+find role:multilinetextinput
+key secondary-z
+frame 1
+find role:multilinetextinput
+type please look at this
+key enter
+wait 300
+quit

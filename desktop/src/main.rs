@@ -61,9 +61,11 @@ fn main() {
             ]),
         ]);
         let options = WindowOptions {
+            // Linux finds the icon by this, through packaging/crewhatch-desktop.desktop.
+            app_id: Some("crewhatch-desktop".into()),
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
-                size(px(1100.), px(780.)),
+                window_size(cx.primary_display().map(|d| d.visible_bounds().size)),
                 cx,
             ))),
             window_min_size: Some(size(px(720.), px(480.))),
@@ -78,4 +80,30 @@ fn main() {
         })
         .detach_and_log_err(cx);
     });
+}
+
+/// How large the window opens. Windows adds the title bar and the borders
+/// around this, and on a small screen they have to fit too.
+fn window_size(screen: Option<Size<Pixels>>) -> Size<Pixels> {
+    let usual = size(px(1100.), px(780.));
+    match screen {
+        Some(s) => usual.min(&size(s.width - px(32.), s.height - px(56.))),
+        None => usual,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{px, size, window_size};
+
+    #[test]
+    fn the_window_fits_the_screen() {
+        let usual = size(px(1100.), px(780.));
+        assert_eq!(window_size(None), usual);
+        assert_eq!(window_size(Some(size(px(1920.), px(1040.)))), usual);
+        let small = window_size(Some(size(px(1024.), px(720.))));
+        assert_eq!(small, size(px(992.), px(664.)));
+        let laptop = window_size(Some(size(px(1366.), px(728.))));
+        assert_eq!(laptop, size(px(1100.), px(672.)));
+    }
 }

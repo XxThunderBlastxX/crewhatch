@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Crewhatch
+Comment=Team chat where some teammates are AI
+Exec=crewhatch-desktop
+Icon=crewhatch-desktop
+Terminal=false
+Categories=Network;InstantMessaging;
+StartupWMClass=crewhatch-desktop

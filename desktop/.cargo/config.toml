@@ -1,0 +1,4 @@
+# Builds Microsoft's C library into the program. A new Windows comes without it,
+# and then the app wouldn't start.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

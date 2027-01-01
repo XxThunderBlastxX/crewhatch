@@ -1,0 +1,9 @@
+dbus
+desktop-file-utils
+fonts-dejavu-core
+imagemagick
+mesa-vulkan-drivers
+openbox
+x11-apps
+x11-utils
+xvfb

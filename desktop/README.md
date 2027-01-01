@@ -43,6 +43,56 @@ The teammates' faces come from the web app. After changing `web/src/looks.tsx`, 
 
 With `--features drive` and `GPUI_KIT_DRIVER=stdin` a script can click and type in the window. `CREWHATCH_DESKTOP_PROFILE=test` keeps that sign-in apart from your own.
 
+# Installers
+
+| System | File | Works on |
+| --- | --- | --- |
+| Mac | `Crewhatch-<version>-mac.dmg` | macOS 11 or newer, Apple and Intel |
+| Windows | `Crewhatch-<version>-windows-setup.exe` | 64-bit Windows 10 (1809) or newer. Installs for one person, with no administrator |
+| Linux | `.deb` and `.tar.gz` | 64-bit PCs with Ubuntu 24.04, Debian 13 or anything newer, and a graphics driver with Vulkan |
+
+**To make a release:**
+
+1. Set the new `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and merge that into `main`.
+2. Tag it: `git tag -s desktop-v0.1.0 -m "Crewhatch for desktop 0.1.0"` and `git push origin desktop-v0.1.0`.
+3. GitHub builds, opens and tries all three, then puts them in a **draft** release with their checksums. Look at it and press Publish.
+
+While the repository is private, only people who can see it can download from its releases. The app doesn't update itself yet: people install the new version over the old one.
+
+To make one on your own computer, run `packaging/mac.sh`, `packaging/windows.sh` or `packaging/linux.sh` on that system. They end up in `target/installers`. In a private repository a release costs GitHub minutes, and Mac ones count ten times, Windows ones double.
+
+## Without signing
+
+They work, but the system warns people first:
+
+- **Mac:** it says Apple couldn't check the app. Open it once, then go to System Settings, Privacy & Security, and press "Open Anyway". The Mac also asks about the Keychain again after every update.
+- **Windows:** SmartScreen says it protected the PC. Press "More info", then "Run anyway".
+
+## Switching signing on
+
+Add these under the repository's Settings, Secrets and variables, Actions. The next `desktop-v` tag uses them, and nothing else has to change. Never put them in a file here or in a chat.
+
+**Mac,** with a paid Apple Developer account:
+
+| Secret | What it is |
+| --- | --- |
+| `MAC_CERTIFICATE` | A "Developer ID Application" certificate with its key, exported as a `.p12` and turned into text: `base64 -i certificate.p12 \| pbcopy` |
+| `MAC_CERTIFICATE_PASSWORD` | The password you gave that export |
+| `NOTARY_KEY` | The text of a team key (`.p8`) from App Store Connect, Users and Access, Integrations. Apple checks each release with it |
+| `NOTARY_KEY_ID` | That key's ID |
+| `NOTARY_ISSUER` | The issuer ID on the same page |
+
+**Windows,** with a certificate kept by a service that works without a person present. [jsign](https://ebourg.github.io/jsign/) does the signing and explains what each service needs:
+
+| Secret | What it is |
+| --- | --- |
+| `WINDOWS_SIGN_STORETYPE` | The service, such as `ESIGNER` (SSL.com), `DIGICERTONE` or `CERTUMCLOUD`. This one switches signing on |
+| `WINDOWS_SIGN_STOREPASS` | How to sign in to it |
+| `WINDOWS_SIGN_ALIAS` | Which certificate, where the service asks |
+| `WINDOWS_SIGN_KEYSTORE`, `WINDOWS_SIGN_KEYPASS` | Only where the service asks |
+
+Microsoft's own service, Azure Artifact Signing, is cheaper, but takes single developers only from the USA and Canada, and companies also from the EU and the UK. It hands out short-lived passwords, so it needs one more step in the workflow. Even a signed Windows app can show a warning until enough people have installed it.
+
 # The trial
 
 `examples/trial.rs` is one screen that checked whether GPUI can do what a chat app needs.

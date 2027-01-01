@@ -5,7 +5,7 @@ name: Desktop on Windows
 
 on:
   push:
-    paths: ["desktop/**", "!desktop/**.md", "!desktop/packaging/**", "!desktop/mac-app.sh", ".github/workflows/desktop-windows.yml"]
+    paths: ["desktop/**", "!desktop/**.md", "!desktop/packaging/**", "!desktop/mac-app.sh", ".github/workflows/desktop-windows.yml", ".github/measure-window.ps1"]
   workflow_dispatch:
 
 permissions:
@@ -45,10 +45,14 @@ jobs:
       - name: Open the sign-in screen
         run: |
           mkdir -p shots
-          printf 'wait 3000\nfind label:"Server address"\nscreenshot shots/sign-in.png\nquit\n' |
+          # These machines have a small screen, and the whole window must be on it.
+          powershell -NoProfile -ExecutionPolicy Bypass -File ../.github/measure-window.ps1 crewhatch-desktop shots/sign-in-screen.png &
+          measure=$!
+          printf 'wait 12000\nfind label:"Server address"\nscreenshot shots/sign-in.png\nquit\n' |
             GPUI_KIT_DRIVER_FOREGROUND=1 GPUI_KIT_DRIVER=stdin timeout 60 ./target/release/crewhatch-desktop.exe 2>&1 | tee shots/sign-in.txt
           ! grep '"ok":false' shots/sign-in.txt
           test -s shots/sign-in.png
+          wait $measure
 
       - name: Open the trial and type
         run: |

@@ -1,21 +1,45 @@
-# Desktop app trial
+# Desktop app
 
-This isn't the desktop app yet. It is one screen that checks whether GPUI, the Rust toolkit we picked, can do what a chat app needs.
+Crewhatch without a browser, in Rust with GPUI. It talks to the same server as the web app.
 
 ```sh
 cd desktop
-cargo run --release                                # open the trial channel
-TRIAL=scroll cargo run --release                   # measure scrolling, then quit
-TRIAL=hindi cargo run --release --features drive   # compose a Hindi word
+cargo run --release
 ```
 
-`trial.txt` is what the typing check types, and says how to run it. GitHub runs it on Windows whenever this folder changes.
+`rust-toolchain.toml` pins the Rust version for this folder only, and `rustup` downloads it the first time. A first build takes a few minutes.
 
-`rust-toolchain.toml` pins the Rust version for this folder only. `rustup` downloads it the first time. Keep the window in front while measuring, because macOS stops drawing when a window is hidden or the screen is locked.
+**What works:** signing in with an email and password, your teams, channels and private chats, older messages, and new messages and answers as they are written. After a lost connection it catches up by itself.
+
+**What doesn't yet:** writing. That, threads, files, notifications, search, approvals, the bots' animal faces and signing in with Google still need the browser. A button opens the same chat there.
+
+- **Addresses:** the server has to use `https`. Only a server on your own computer may use `http`.
+- **Staying signed in:** the sign-in is kept in the system's password store: Keychain, Credential Manager or Secret Service. Your password is never kept. Without such a store the app asks each time.
+- **The Keychain question on a Mac:** after every new build macOS asks whether the app may read its saved sign-in, because an unsigned build looks like a different program. A signed release won't do that.
+- **Pictures in messages** show as links, and only web and email links open, as in the web app.
+
+```sh
+cargo test --release                # the tests
+cargo test --release -- --ignored   # one more, which needs the internet
+```
+
+With `--features drive` and `GPUI_KIT_DRIVER=stdin` a script can click and type in the window. `CREWHATCH_DESKTOP_PROFILE=test` keeps that sign-in apart from your own.
+
+# The trial
+
+`examples/trial.rs` is one screen that checked whether GPUI can do what a chat app needs.
+
+```sh
+cargo run --release --example trial --features profiler                      # open the trial channel
+TRIAL=scroll cargo run --release --example trial --features profiler         # measure scrolling, then quit
+TRIAL=hindi cargo run --release --example trial --features profiler,drive    # compose a Hindi word
+```
+
+`trial.txt` is what the typing check types, and says how to run it. GitHub runs it and the app's tests on Windows whenever this folder changes. Keep the window in front while measuring, because macOS stops drawing when a window is hidden or the screen is locked.
 
 ## Result, 1 January 2027
 
-GPUI passed, so the real screens can be built with it.
+GPUI passed, so the app is built with it.
 
 GPUI 0.3.0 with GPUI Kit 1.2.0. The scrolling numbers come from four 24-second runs on the Mac.
 

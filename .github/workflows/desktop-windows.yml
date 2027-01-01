@@ -1,4 +1,4 @@
-# Opens the desktop trial on Windows, types in it and keeps pictures of it.
+# Tests the desktop app on Windows, opens it and the trial, and keeps pictures.
 # Windows minutes cost double in a private repository, so this only runs when
 # the desktop folder changes.
 name: Desktop on Windows
@@ -37,9 +37,20 @@ jobs:
           key: desktop-windows-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml', 'desktop/rust-toolchain.toml') }}
 
       - name: Build
-        run: cargo build --release --locked --features drive
+        run: cargo build --release --locked --bins --examples --features drive,profiler
 
-      - name: Open it and type
+      - name: Test
+        run: cargo test --release --locked --bins --features drive,profiler
+
+      - name: Open the sign-in screen
+        run: |
+          mkdir -p shots
+          printf 'wait 3000\nfind label:"Server address"\nscreenshot shots/sign-in.png\nquit\n' |
+            GPUI_KIT_DRIVER_FOREGROUND=1 GPUI_KIT_DRIVER=stdin timeout 60 ./target/release/crewhatch-desktop.exe 2>&1 | tee shots/sign-in.txt
+          ! grep '"ok":false' shots/sign-in.txt
+          test -s shots/sign-in.png
+
+      - name: Open the trial and type
         run: |
           mkdir -p shots
           # Pictures of the whole screen too, one every second and a half, because
@@ -53,7 +64,7 @@ jobs:
               $p.Save("$PWD\shots\screen$i.png")
               Start-Sleep -Milliseconds 1500
             }' &
-          GPUI_KIT_DRIVER_FOREGROUND=1 GPUI_KIT_DRIVER=stdin timeout 90 ./target/release/crewhatch-desktop.exe < trial.txt 2>&1 | tee shots/typing.txt
+          GPUI_KIT_DRIVER_FOREGROUND=1 GPUI_KIT_DRIVER=stdin timeout 90 ./target/release/examples/trial.exe < trial.txt 2>&1 | tee shots/typing.txt
           wait
           ! grep '"ok":false' shots/typing.txt
           grep -qF '"value":"hello @Engineer can you check नमस्ते दुनिया"' shots/typing.txt
@@ -65,7 +76,7 @@ jobs:
       # and not how fast it is on a real computer.
       - name: Scroll
         run: |
-          TRIAL=scroll timeout 60 ./target/release/crewhatch-desktop.exe 2>&1 | tee shots/scroll.txt
+          TRIAL=scroll timeout 60 ./target/release/examples/trial.exe 2>&1 | tee shots/scroll.txt
           grep -q 'frames ' shots/scroll.txt
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

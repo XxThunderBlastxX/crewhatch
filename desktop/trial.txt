@@ -1,5 +1,5 @@
-# What the trial types, for a build with --features drive:
-#   GPUI_KIT_DRIVER=stdin cargo run --release --features drive < trial.txt
+# What the trial types:
+#   GPUI_KIT_DRIVER=stdin cargo run --release --example trial --features drive,profiler < trial.txt
 # It uses the real clipboard.
 wait 2000
 click role:multilinetextinput

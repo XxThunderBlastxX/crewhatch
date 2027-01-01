@@ -6,11 +6,28 @@ publish = false
 
 [dependencies]
 # GPUI and its kit move together, so the version is exact.
-gpui-kit = { version = "=1.2.0", features = ["profiler"] }
+gpui-kit = "=1.2.0"
+# The same TLS as the kit already brings, so there is only one in the program.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "http2"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jiff = { version = "1", features = ["serde"] }
+# Keeps the sign-in in the system's own place for passwords.
+keyring = "4"
 
 [features]
 # Lets a script click and type in the window. Only for testing.
 drive = ["gpui-kit/driver-in-release"]
+# The trial measures frames with it.
+profiler = ["gpui-kit/profiler"]
+
+# The screen that checked whether GPUI can do this. GitHub runs it on Windows.
+[[example]]
+name = "trial"
+required-features = ["profiler"]
 
 [profile.dev]
 debug = false

@@ -5,7 +5,7 @@ name: Desktop on Windows
 
 on:
   push:
-    paths: ["desktop/**", "!desktop/**.md", ".github/workflows/desktop-windows.yml"]
+    paths: ["desktop/**", "!desktop/**.md", "!desktop/packaging/**", "!desktop/mac-app.sh", ".github/workflows/desktop-windows.yml"]
   workflow_dispatch:
 
 permissions:

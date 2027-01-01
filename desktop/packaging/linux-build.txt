@@ -1,0 +1,10 @@
+clang
+cmake
+mold
+pkg-config
+libasound2-dev
+libfontconfig-dev
+libssl-dev
+libwayland-dev
+libx11-xcb-dev
+libxkbcommon-x11-dev

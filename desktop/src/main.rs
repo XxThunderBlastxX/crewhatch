@@ -61,6 +61,8 @@ fn main() {
             ]),
         ]);
         let options = WindowOptions {
+            // Linux finds the icon by this, through packaging/crewhatch-desktop.desktop.
+            app_id: Some("crewhatch-desktop".into()),
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
                 size(px(1100.), px(780.)),

@@ -17,6 +17,9 @@ serde_json = "1"
 jiff = { version = "1", features = ["serde"] }
 # Keeps the sign-in in the system's own place for passwords.
 keyring = "4"
+uuid = { version = "1", features = ["v4"] }
+# Makes small versions of pictures. The kit brings the same one.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 
 [features]
 # Lets a script click and type in the window. Only for testing.

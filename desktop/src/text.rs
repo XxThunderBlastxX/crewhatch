@@ -14,7 +14,7 @@ fn rules() -> &'static MarkdownExtensions {
 
 pub fn view(id: &str, body: &SharedString) -> TextView {
     let id = ElementId::Name(format!("body-{id}").into());
-    TextView::markdown(id, without_pictures(body))
+    TextView::markdown(id, prepared(body))
         .selectable(true)
         .markdown_extensions(rules().clone())
         .link(|link, _| safe(&link.url).then(|| link.clone()))
@@ -39,9 +39,11 @@ fn safe(url: &str) -> bool {
         .any(|s| url.starts_with(s))
 }
 
-/// Turns `![a chart](https://…)` into `[a chart](https://…)`, but not in code.
-fn without_pictures(body: &SharedString) -> SharedString {
-    if !body.contains("![") {
+/// Turns `![a chart](https://…)` into `[a chart](https://…)`, and keeps lines
+/// apart as they were written, which Markdown does only for lines that end with
+/// two spaces. Code stays as it is.
+fn prepared(body: &SharedString) -> SharedString {
+    if !body.contains("![") && !body.contains('\n') {
         return body.clone();
     }
     let mut out = String::with_capacity(body.len());
@@ -63,7 +65,15 @@ fn without_pictures(body: &SharedString) -> SharedString {
                 fence = Some((first, marks));
                 out.push_str(line);
             }
-            None => pictures_in_line(line, &mut out),
+            None => {
+                let text = line.trim_end_matches(['\n', '\r']);
+                pictures_in_line(text, &mut out);
+                let end = &line[text.len()..];
+                if !end.is_empty() && !text.trim().is_empty() && !text.ends_with(['\\', ' ']) {
+                    out.push_str("  ");
+                }
+                out.push_str(end);
+            }
         }
     }
     out.into()
@@ -111,7 +121,7 @@ fn pictures_in_line(line: &str, out: &mut String) {
 #[cfg(test)]
 mod tests {
     // Not everything from above, because GPUI brings its own #[test].
-    use super::{safe, without_pictures};
+    use super::{prepared, safe};
 
     #[test]
     fn pictures_become_links() {
@@ -130,7 +140,7 @@ mod tests {
             ("`open ![a](b)", "`open [a](b)"),
             (
                 "```\n![a](b)\n```\n![a](b)\n",
-                "```\n![a](b)\n```\n[a](b)\n",
+                "```\n![a](b)\n```\n[a](b)  \n",
             ),
             (
                 "~~~md\n```\n![a](b)\n~~~\n![a](b)",
@@ -140,8 +150,12 @@ mod tests {
             (r"\![a](b)", r"\![a](b)"),
             (r"\é ![a](b)", r"\é [a](b)"),
             ("no pictures!", "no pictures!"),
+            ("one\ntwo\n\nthree", "one  \ntwo  \n\nthree"),
+            ("one\r\ntwo", "one  \r\ntwo"),
+            ("one\\\ntwo", "one\\\ntwo"),
+            ("a\n```\none\ntwo\n```", "a  \n```\none\ntwo\n```"),
         ] {
-            assert_eq!(without_pictures(&from.into()).as_ref(), to, "{from}");
+            assert_eq!(prepared(&from.into()).as_ref(), to, "{from}");
         }
     }
 

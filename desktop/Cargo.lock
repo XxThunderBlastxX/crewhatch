@@ -1306,6 +1306,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "gpui-kit",
+ "image",
  "jiff 1.1.1",
  "keyring",
  "reqwest",
@@ -1313,6 +1314,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite",
+ "uuid",
 ]
 
 [[package]]

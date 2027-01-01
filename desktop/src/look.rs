@@ -53,7 +53,23 @@ pub fn set(cx: &mut App) {
     });
 }
 
-gpui_kit::assets::icon_assets!(Extra, [Hash, Lock, LogOut]);
+gpui_kit::assets::icon_assets!(
+    Extra,
+    [
+        ArrowUp,
+        AtSign,
+        Bell,
+        Download,
+        File,
+        FolderOpen,
+        Hash,
+        Lock,
+        LogOut,
+        MessageSquareReply,
+        Paperclip,
+        X,
+    ]
+);
 
 /// The kit's own icons, a few more, and the picture of an egg.
 pub struct Assets;

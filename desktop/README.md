@@ -9,14 +9,25 @@ cargo run --release
 
 `rust-toolchain.toml` pins the Rust version for this folder only, and `rustup` downloads it the first time. A first build takes a few minutes.
 
-**What works:** signing in with an email and password, your teams, channels and private chats, older messages, and new messages and answers as they are written. After a lost connection it catches up by itself.
+On a Mac, pack it to get notifications too, because macOS shows them only from a packed app:
 
-**What doesn't yet:** writing. That, threads, files, notifications, search, approvals, the bots' animal faces and signing in with Google still need the browser. A button opens the same chat there.
+```sh
+./mac-app.sh
+open target/Crewhatch.app
+```
 
+**What works:** signing in with an email and password, your teams, channels and private chats, older messages, and new messages and answers as they are written. You can send messages, tag teammates with `@`, reply in threads, and attach and save files. Notifications come when someone tags you, replies, answers or writes to you. After a lost connection it catches up by itself.
+
+**What doesn't yet:** search, approvals, starting coding jobs, adding people, settings, the bots' animal faces and signing in with Google. "Open in the browser" at the top of a chat takes you there.
+
+- **Writing:** Enter sends, Shift+Enter starts a new line. Files can be chosen, pasted or dropped on a chat: up to 10 in a message, 25 MB each. What you started to write stays in its chat until you quit the app.
+- **When a message can't be sent** it stays at the end of the chat, with the reason and "Send again". It never arrives twice. Quitting the app loses it.
+- **Notifications** stay quiet about the chat you're looking at. The list under "Notifications" keeps those from channels and threads. Opening one goes to its message, if that part of the chat is loaded.
+- **Saved files** are marked as coming from someone else, as a browser does, so the system can warn before running one.
 - **Addresses:** the server has to use `https`. Only a server on your own computer may use `http`.
 - **Staying signed in:** the sign-in is kept in the system's password store: Keychain, Credential Manager or Secret Service. Your password is never kept. Without such a store the app asks each time.
 - **The Keychain question on a Mac:** after every new build macOS asks whether the app may read its saved sign-in, because an unsigned build looks like a different program. A signed release won't do that.
-- **Pictures in messages** show as links, and only web and email links open, as in the web app.
+- **Pictures in messages:** attached ones show. Ones linked from other sites stay links, and only web and email links open, as in the web app.
 
 ```sh
 cargo test --release                # the tests
@@ -53,5 +64,5 @@ GPUI 0.3.0 with GPUI Kit 1.2.0. The scrolling numbers come from four 24-second r
 - **Hindi** was typed by a script, and composed step by step through the same calls an input method makes. Nobody has typed it on a real Hindi keyboard yet.
 - **Linux** ran in a container on a virtual screen, drawn by the processor. Debian 12's software graphics driver (Mesa 22) gave a blank window and Debian 13's (Mesa 25) didn't. A real computer with an older driver still needs a try.
 - **Windows** ran on a GitHub machine. Its speed on a real PC isn't known.
-- **A pasted mention turns into plain text.** The app will have to turn it back into a mention.
+- **A pasted mention turned into plain text.** The app now marks every whole name after an `@`, pasted or typed.
 - **Size:** the Mac program is 23 MB and used about 120 MB of memory while scrolling. A first build takes under two minutes and about 1.4 GB of disk.

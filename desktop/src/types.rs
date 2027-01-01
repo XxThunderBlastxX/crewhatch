@@ -68,6 +68,8 @@ pub struct Bot {
     pub id: String,
     pub role_id: String,
     pub name: SharedString,
+    /// What follows the @ when someone tags it.
+    pub handle: SharedString,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -104,6 +106,8 @@ pub struct Message {
     pub rev: i64,
     pub user_id: Option<String>,
     pub bot_id: Option<String>,
+    /// What the app that sent it called it, before the server gave it an id.
+    pub client_id: Option<String>,
     pub body: SharedString,
     pub status: String,
     pub created_at: Timestamp,
@@ -161,9 +165,37 @@ pub struct Note {
 #[derive(Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct FileInfo {
+    pub id: String,
     pub name: String,
+    /// The type of a picture that can be shown, or nothing for other files.
+    pub kind: String,
     pub size: i64,
     pub deleted: bool,
+}
+
+/// Someone needs us, or answered us.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Notice {
+    pub id: String,
+    pub kind: String,
+    pub channel_id: String,
+    pub thread_id: Option<String>,
+    pub message_id: String,
+    pub from_user: Option<String>,
+    pub from_bot: Option<String>,
+    pub body: SharedString,
+    pub read: bool,
+    pub created_at: Timestamp,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Notices {
+    #[serde(deserialize_with = "list")]
+    pub notices: Vec<Notice>,
+    /// Of all of them, not only the ones in the list.
+    pub unread: usize,
 }
 
 /// What comes over the live connection. Kinds this app has no screen for yet
@@ -181,6 +213,7 @@ pub enum Event {
     },
     /// Something about the team changed: ask for it again.
     Workspace,
+    Notify(Box<Notice>),
 }
 
 impl Event {
@@ -220,6 +253,7 @@ impl Event {
                 }
             }
             "workspace" => Self::Workspace,
+            "notify" => Self::Notify(serde_json::from_value(raw.data).ok()?),
             _ => return None,
         })
     }
@@ -241,6 +275,15 @@ mod tests {
             panic!("not read")
         };
         assert_eq!((m.seq, m.rev, m.body.as_ref()), (3, 9, "hi"));
+        let text = r#"{"type":"notify","data":{"kind":"reply","channel_id":"c","thread_id":"t",
+            "message_id":"m","from_user":null,"from_bot":"b","body":"Done"}}"#;
+        let Some(Event::Notify(n)) = Event::read(text) else {
+            panic!("not read")
+        };
+        assert_eq!(
+            (n.kind.as_str(), n.thread_id.as_deref()),
+            ("reply", Some("t"))
+        );
         assert!(Event::read(r#"{"type":"something-new","data":{}}"#).is_none());
         assert!(Event::read("not json").is_none());
     }

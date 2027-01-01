@@ -101,9 +101,10 @@ func (s *Server) mayJoin(ctx context.Context, invite string) (bool, error) {
 	return err == nil, err
 }
 
-// signInOptions tells the sign-in screens what this server can do.
+// signInOptions tells the sign-in screens what this server can do, and everyone
+// where its source code is.
 func (s *Server) signInOptions(c *gin.Context) {
-	c.JSON(200, gin.H{"google": s.Config.GoogleID != "", "mail": s.Config.SMTPHost != ""})
+	c.JSON(200, gin.H{"google": s.Config.GoogleID != "", "mail": s.Config.SMTPHost != "", "source": s.Config.Source})
 }
 
 func (s *Server) signup(c *gin.Context) {

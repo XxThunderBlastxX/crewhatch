@@ -1,6 +1,7 @@
 {
   "name": "crewhatch-web",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "packageManager": "bun@1.4.5",
   "scripts": {

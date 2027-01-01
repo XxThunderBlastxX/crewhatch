@@ -3,6 +3,8 @@ name = "crewhatch-desktop"
 version = "0.1.0"
 edition = "2024"
 publish = false
+license = "AGPL-3.0-only"
+repository = "https://github.com/XxThunderBlastxX/crewhatch"
 
 [dependencies]
 # GPUI and its kit move together, so the version is exact.

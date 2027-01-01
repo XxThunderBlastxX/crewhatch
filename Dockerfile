@@ -13,14 +13,16 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /src/web/dist ./web/dist
-RUN make runners
+RUN make licences runners
 ARG TARGETARCH
 RUN GOARCH=$TARGETARCH make server
 
 FROM alpine:3.22
 LABEL org.opencontainers.image.source=https://github.com/XxThunderBlastxX/crewhatch
+LABEL org.opencontainers.image.licenses=AGPL-3.0-only
 COPY --from=go /src/bin/crewhatch /usr/local/bin/crewhatch
 COPY --from=go /src/runners /srv/runners
+COPY --from=go /src/web/dist/licences.txt /usr/share/licenses/crewhatch/licences.txt
 ENV CREWHATCH_ADDR=0.0.0.0:8080 CREWHATCH_RUNNERS=/srv/runners
 USER 10001:10001
 EXPOSE 8080

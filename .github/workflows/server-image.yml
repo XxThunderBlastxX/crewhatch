@@ -57,6 +57,7 @@ jobs:
           docker compose up -d --no-build --wait --wait-timeout 90 crewhatch || { docker compose logs; exit 1; }
           curl -fsS http://localhost:8080/healthz
           curl -fsS http://localhost:8080/ | grep -qi '<title>'
+          curl -fsS http://localhost:8080/licences.txt | grep -q 'The Go standard library'
 
       - name: Publish it
         if: github.ref_type == 'tag'

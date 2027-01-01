@@ -15,13 +15,25 @@ export function Front({ title, lead, children }: { title: string; lead?: ReactNo
           {lead && <p className="mt-1 text-soft">{lead}</p>}
           <div className="mt-6">{children}</div>
         </div>
+        <About className="mt-4 text-center" />
       </div>
     </main>
   );
 }
 
 export const useOptions = () =>
-  useQuery({ queryKey: ["sign-in options"], queryFn: () => call<{ google: boolean; mail: boolean }>("GET", "/auth/options"), staleTime: Infinity });
+  useQuery({ queryKey: ["sign-in options"], queryFn: () => call<{ google: boolean; mail: boolean; source: string }>("GET", "/auth/options"), staleTime: Infinity });
+
+/** Where the source code and the licences are, for everyone who uses this server. */
+export function About({ className = "" }: { className?: string }) {
+  const source = useOptions().data?.source;
+  return (
+    <p className={`text-[13px] text-soft ${className}`}>
+      {source && <><a href={source} target="_blank" rel="noreferrer" className="hover:text-ink hover:underline">Source code</a> · </>}
+      <a href="/licences.txt" target="_blank" rel="noreferrer" className="hover:text-ink hover:underline">Licences</a>
+    </p>
+  );
+}
 
 // The server sends one of these words back in the address after Google.
 const troubles: Record<string, string> = {

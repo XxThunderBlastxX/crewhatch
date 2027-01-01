@@ -3,6 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod compose;
+mod files;
 mod history;
 mod keep;
 mod look;
@@ -21,6 +23,8 @@ fn main() {
     gpui_kit::application().with_assets(look::Assets).run(|cx| {
         gpui_kit::init(cx);
         look::set(cx);
+        // Windows shows notifications only from programs with a name of their own.
+        cx.set_app_identity("Crewhatch.Desktop", "Crewhatch");
         cx.activate(true);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.on_action(|_: &Quit, cx| cx.quit());

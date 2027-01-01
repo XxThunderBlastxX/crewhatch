@@ -1,7 +1,10 @@
-//! The loaded part of one chat, oldest first, and how new messages join it.
+//! The loaded part of one chat or thread, oldest first, and how new messages
+//! join it. A thread is its first message and the replies.
 use crate::types::{Message, Page};
 
 pub struct History {
+    /// The first message, when this is a thread.
+    thread: Option<String>,
     pub messages: Vec<Message>,
     /// The server has messages from before the first one here.
     pub more: bool,
@@ -16,27 +19,34 @@ pub enum Change {
 }
 
 impl History {
-    pub fn new(page: Page) -> Self {
+    pub fn new(page: Page, thread: Option<String>) -> Self {
         let mut h = Self {
+            thread,
             messages: vec![],
             more: page.more,
             last_rev: page.last_rev,
         };
-        h.messages = page
-            .messages
-            .into_iter()
-            .filter(|m| m.thread_id.is_none())
-            .collect();
+        h.messages = page.messages.into_iter().filter(|m| h.has(m)).collect();
         h.messages.sort_by_key(|m| m.seq);
         h
+    }
+
+    fn has(&self, m: &Message) -> bool {
+        match &self.thread {
+            None => m.thread_id.is_none(),
+            Some(first) => m.id == *first || m.thread_id.as_ref() == Some(first),
+        }
     }
 
     /// Takes a new or changed message and says where it went.
     pub fn take(&mut self, m: &Message) -> Option<Change> {
         self.last_rev = self.last_rev.max(m.rev);
-        if m.thread_id.is_some() {
+        if !self.has(m) {
             return None;
         }
+        // The first message of a thread always comes along, so what isn't
+        // loaded comes after it.
+        let start = self.thread.is_some() as usize;
         match self.messages.binary_search_by_key(&m.seq, |o| o.seq) {
             // The same message can come twice, and not always in order.
             Ok(at) if self.messages[at].rev > m.rev => None,
@@ -45,7 +55,7 @@ impl History {
                 Some(Change::Changed(at))
             }
             // From a part of the history that isn't loaded yet.
-            Err(0) if self.more => None,
+            Err(at) if self.more && at <= start => None,
             Err(at) => {
                 self.messages.insert(at, m.clone());
                 Some(Change::Added(at))
@@ -59,7 +69,7 @@ impl History {
         let mut old: Vec<_> = page
             .messages
             .into_iter()
-            .filter(|m| m.thread_id.is_none() && m.seq < first)
+            .filter(|m| self.has(m) && m.seq < first)
             .collect();
         old.sort_by_key(|m| m.seq);
         // A page that brings nothing would be asked for again for ever.
@@ -95,7 +105,7 @@ mod tests {
 
     #[test]
     fn adds_in_order_and_keeps_the_newest() {
-        let mut h = History::new(page(&[(10, 1), (12, 2)], false));
+        let mut h = History::new(page(&[(10, 1), (12, 2)], false), None);
         assert_eq!(h.take(&m(13, 3)), Some(Change::Added(2)));
         assert_eq!(h.take(&m(11, 4)), Some(Change::Added(1)));
         assert_eq!(h.take(&m(12, 6)), Some(Change::Changed(2)));
@@ -107,7 +117,7 @@ mod tests {
 
     #[test]
     fn leaves_out_replies_and_history_not_loaded() {
-        let mut h = History::new(page(&[(10, 1)], true));
+        let mut h = History::new(page(&[(10, 1)], true), None);
         assert_eq!(h.take(&m(4, 7)), None);
         let reply = Message {
             thread_id: Some("10".into()),
@@ -120,7 +130,7 @@ mod tests {
 
     #[test]
     fn older_pages_go_in_front() {
-        let mut h = History::new(page(&[(10, 1)], true));
+        let mut h = History::new(page(&[(10, 1)], true), None);
         assert_eq!(h.older(page(&[(8, 1), (9, 1), (10, 1)], true)), 2);
         assert_eq!(seqs(&h), [8, 9, 10]);
         assert!(h.more);
@@ -130,8 +140,28 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_takes_its_first_message_and_replies() {
+        let reply = |seq, rev, to: &str| Message {
+            thread_id: Some(to.into()),
+            ..m(seq, rev)
+        };
+        let all = Page {
+            messages: vec![m(10, 1), reply(20, 2, "10")],
+            more: true,
+            last_rev: 2,
+        };
+        let mut h = History::new(all, Some("10".into()));
+        assert_eq!(h.take(&reply(21, 3, "10")), Some(Change::Added(2)));
+        assert_eq!(h.take(&reply(22, 4, "11")), None, "another thread");
+        assert_eq!(h.take(&m(23, 5)), None, "not a reply");
+        assert_eq!(h.take(&m(10, 6)), Some(Change::Changed(0)));
+        assert_eq!(h.take(&reply(15, 7, "10")), None, "not loaded");
+        assert_eq!(seqs(&h), [10, 20, 21]);
+    }
+
+    #[test]
     fn an_empty_chat_takes_its_first_message() {
-        let mut h = History::new(page(&[], false));
+        let mut h = History::new(page(&[], false), None);
         assert_eq!(h.take(&m(1, 1)), Some(Change::Added(0)));
     }
 }

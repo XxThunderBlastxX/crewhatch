@@ -1,16 +1,27 @@
 //! One team: its chats on the left, the open one on the right, kept live.
+mod files;
+mod notices;
+mod sending;
+
+use crate::compose::{Composer, Said};
 use crate::history::{Change, History};
 use crate::look::{self, *};
 use crate::server::{Refused, Server};
 use crate::text;
-use crate::types::{Bot, Catalog, Channel, Event, Me, Member, Message, Page, Role, Workspace};
+use crate::types::{
+    Bot, Catalog, Channel, Event, Me, Member, Message, Notice, Page, Role, Workspace,
+};
+use files::{Keeping, Picture};
+use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input;
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::{Icon, IconName, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{App as Cx, Role as Aria, *};
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
+use sending::Unsent;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
@@ -25,12 +36,49 @@ pub enum Leave {
     Lost,
 }
 
+/// A chat, or one thread in it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Place {
+    channel: String,
+    /// The first message of the thread.
+    thread: Option<String>,
+}
+
+impl Place {
+    fn channel(id: &str) -> Self {
+        Self {
+            channel: id.into(),
+            thread: None,
+        }
+    }
+    fn thread(channel: &str, first: &str) -> Self {
+        Self {
+            channel: channel.into(),
+            thread: Some(first.into()),
+        }
+    }
+}
+
+/// The rows of its list are a line above the messages, the messages, and then
+/// what isn't sent yet.
 struct Chat {
     /// Nothing until the first page is here.
     history: Option<History>,
     list: Entity<MessageScrollerState>,
     loading: bool,
     problem: Option<SharedString>,
+    /// Made when it is first shown.
+    composer: Option<(Entity<Composer>, Subscription)>,
+    unsent: Vec<Unsent>,
+    sending: bool,
+    /// The last message we told the server we read.
+    read: i64,
+}
+
+impl Chat {
+    fn messages(&self) -> &[Message] {
+        self.history.as_ref().map_or(&[], |h| &h.messages)
+    }
 }
 
 pub struct Team {
@@ -40,7 +88,27 @@ pub struct Team {
     roles: HashMap<String, Role>,
     w: Option<Workspace>,
     open: Option<String>,
-    chats: HashMap<String, Chat>,
+    /// The thread beside the open chat.
+    thread: Option<String>,
+    /// The notices are shown in place of the chat.
+    inbox: bool,
+    /// A thread fits beside its chat. Otherwise it covers it.
+    wide: bool,
+    /// The message box that was just opened gets the keyboard.
+    focus: bool,
+    /// A message to show once its chat is loaded.
+    jump: Option<(Place, String)>,
+    chats: HashMap<Place, Chat>,
+    notices: Vec<Notice>,
+    unread: usize,
+    /// Counts how often they were asked for.
+    asked: u32,
+    /// Notices we told the server about, so each is told once.
+    seen: HashSet<String>,
+    /// Pop-ups that can still be on the screen, to take away when read.
+    popups: Vec<(Place, SharedString)>,
+    pictures: HashMap<String, Picture>,
+    keeping: HashMap<String, Keeping>,
     /// What just arrived. A message can land after the server read a page and
     /// before the page gets here, and nothing would send it again.
     recent: VecDeque<Message>,
@@ -78,6 +146,7 @@ impl Team {
                 this.mark_read(window, cx);
             }
         });
+        Self::listen_for_clicks(window, cx);
         let live = cx.spawn_in(window, async move |this, cx| live(this, cx).await);
         let mut team = Self {
             server,
@@ -90,7 +159,19 @@ impl Team {
                 .collect(),
             w: None,
             open: None,
+            thread: None,
+            inbox: false,
+            wide: true,
+            focus: false,
+            jump: None,
             chats: HashMap::new(),
+            notices: vec![],
+            unread: 0,
+            asked: 0,
+            seen: HashSet::new(),
+            popups: vec![],
+            pictures: HashMap::new(),
+            keeping: HashMap::new(),
             recent: VecDeque::new(),
             partials: HashMap::new(),
             down: false,
@@ -112,6 +193,7 @@ impl Team {
             return;
         }
         self.refreshing = true;
+        self.load_notices(cx);
         let (server, path) = (self.server.clone(), format!("/workspaces/{}", self.id));
         cx.spawn(async move |this, cx| {
             let got: Result<Workspace, Refused> = server.get(&path).await;
@@ -119,8 +201,8 @@ impl Team {
                 this.refreshing = false;
                 match got {
                     Ok(w) => this.show(w, cx),
-                    Err(e) if e.status == 401 => cx.emit(Leave::SignedOut),
-                    Err(e) if matches!(e.status, 403 | 404) => cx.emit(Leave::Lost),
+                    Err(e) if e.status == 401 => this.leave(Leave::SignedOut, cx),
+                    Err(e) if matches!(e.status, 403 | 404) => this.leave(Leave::Lost, cx),
                     Err(e) if this.w.is_none() => this.problem = Some(e.message.into()),
                     // The connection line already says it when the server is away.
                     Err(_) => {}
@@ -146,9 +228,10 @@ impl Team {
             }
         }
         let ours: HashSet<_> = w.channels.iter().map(|c| c.id.clone()).collect();
-        self.chats.retain(|id, _| ours.contains(id));
+        self.chats.retain(|place, _| ours.contains(&place.channel));
         if self.open.as_ref().is_some_and(|id| !ours.contains(id)) {
             self.open = None;
+            self.thread = None;
         }
         let first = w
             .channels
@@ -157,6 +240,12 @@ impl Team {
             .or(w.channels.first())
             .map(|c| c.id.clone());
         self.w = Some(w);
+        for (place, chat) in &self.chats {
+            if let Some((composer, _)) = &chat.composer {
+                let names = self.names(&place.channel);
+                composer.update(cx, |c, cx| c.set_names(names, cx));
+            }
+        }
         if self.open.is_none()
             && let Some(first) = first
         {
@@ -185,22 +274,66 @@ impl Team {
         self.member(id)
     }
 
+    /// The open chat, and the thread beside it.
+    fn chat_place(&self) -> Option<Place> {
+        self.open.as_deref().map(Place::channel)
+    }
+    fn thread_place(&self) -> Option<Place> {
+        Some(Place::thread(self.open.as_ref()?, self.thread.as_ref()?))
+    }
+    /// What someone can see now.
+    fn shown(&self) -> Vec<Place> {
+        if self.inbox {
+            return vec![];
+        }
+        let thread = self.thread_place();
+        let chat = self.chat_place().filter(|_| self.wide || thread.is_none());
+        chat.into_iter().chain(thread).collect()
+    }
+
     fn go(&mut self, id: String, cx: &mut Context<Self>) {
         self.problem = None;
-        self.open = Some(id.clone());
-        if !self.chats.contains_key(&id) {
-            self.chats.insert(
-                id.clone(),
-                Chat {
-                    history: None,
-                    list: cx.new(|cx| MessageScrollerState::new(1, cx)),
-                    loading: false,
-                    problem: None,
-                },
-            );
-            self.load(id, cx);
+        self.inbox = false;
+        self.focus = true;
+        if self.open.as_ref() != Some(&id) {
+            self.thread = None;
         }
+        self.start(Place::channel(&id), cx);
+        self.open = Some(id);
         cx.notify();
+    }
+
+    /// Opens the thread under a message of the open chat.
+    fn go_thread(&mut self, first: String, cx: &mut Context<Self>) {
+        let Some(channel) = &self.open else { return };
+        self.start(Place::thread(channel, &first), cx);
+        self.thread = Some(first);
+        self.focus = true;
+        cx.notify();
+    }
+
+    fn close_thread(&mut self, cx: &mut Context<Self>) {
+        self.thread = None;
+        self.focus = true;
+        cx.notify();
+    }
+
+    fn start(&mut self, place: Place, cx: &mut Context<Self>) {
+        if self.chats.contains_key(&place) {
+            return;
+        }
+        let chat = Chat {
+            history: None,
+            list: cx.new(|cx| MessageScrollerState::new(1, cx)),
+            loading: false,
+            problem: None,
+            composer: None,
+            unsent: vec![],
+            sending: false,
+            read: 0,
+        };
+        self.chats.insert(place.clone(), chat);
+        self.load(place, cx);
     }
 
     /// Opens the chat with one teammate or person, and makes it if it's new.
@@ -257,9 +390,10 @@ impl Team {
         .detach();
     }
 
-    /// Loads the newest page of a chat, or the one before what is loaded.
-    fn load(&mut self, id: String, cx: &mut Context<Self>) {
-        let Some(chat) = self.chats.get_mut(&id) else {
+    /// Loads the newest page of a chat, or the one before what is loaded. A
+    /// thread comes whole, and again after a lost connection.
+    fn load(&mut self, place: Place, cx: &mut Context<Self>) {
+        let Some(chat) = self.chats.get_mut(&place) else {
             return;
         };
         if chat.loading {
@@ -274,16 +408,18 @@ impl Team {
             .map(|m| m.seq);
         let started = self.connection;
         let server = self.server.clone();
-        let mut path = format!("/channels/{id}/messages");
-        if let Some(seq) = before {
-            path += &format!("?before={seq}");
-        }
+        let id = &place.channel;
+        let path = match (&place.thread, before) {
+            (Some(first), _) => format!("/channels/{id}/threads/{first}"),
+            (None, Some(seq)) => format!("/channels/{id}/messages?before={seq}"),
+            (None, None) => format!("/channels/{id}/messages"),
+        };
         cx.spawn(async move |this, cx| {
             let got: Result<Page, Refused> = server.get(&path).await;
             let _ = this.update(cx, |this, cx| {
                 cx.notify();
                 let connection = this.connection;
-                let Some(chat) = this.chats.get_mut(&id) else {
+                let Some(chat) = this.chats.get_mut(&place) else {
                     return;
                 };
                 chat.loading = false;
@@ -297,6 +433,12 @@ impl Team {
                         });
                     }
                 };
+                if place.thread.is_some() && chat.history.is_some() {
+                    for m in page.messages {
+                        this.take(m, cx);
+                    }
+                    return;
+                }
                 if let Some(history) = &mut chat.history {
                     let n = history.older(page);
                     return chat.list.update(cx, |l, cx| {
@@ -316,21 +458,24 @@ impl Team {
                 // Something may have been said between that page and the
                 // connection we have now, so ask once more.
                 if connection != started {
-                    return this.load(id, cx);
+                    return this.load(place, cx);
                 }
-                let mut history = History::new(page);
-                for m in this.recent.iter().filter(|m| m.channel_id == id) {
+                let mut history = History::new(page, place.thread.clone());
+                for m in this.recent.iter().filter(|m| m.channel_id == place.channel) {
                     history.take(m);
                 }
-                let count = history.messages.len() + 1;
+                chat.unsent
+                    .retain(|u| !history.messages.iter().any(|m| u.is(m)));
+                let count = 1 + history.messages.len() + chat.unsent.len();
                 chat.history = Some(history);
                 chat.list.update(cx, |l, cx| l.reset(count, cx));
+                this.try_jump(cx);
             });
         })
         .detach();
     }
 
-    fn receive(&mut self, event: Event, cx: &mut Context<Self>) {
+    fn receive(&mut self, event: Event, front: bool, cx: &mut Context<Self>) {
         match event {
             Event::Message(m) => self.take(*m, cx),
             Event::Partial { id, body } => {
@@ -342,7 +487,6 @@ impl Team {
                         chat.list.update(cx, |l, cx| {
                             l.remeasure_items(at + 1..at + 2, cx);
                         });
-                        break;
                     }
                 }
                 self.partials.insert(id, body);
@@ -355,6 +499,7 @@ impl Team {
                 }
             }
             Event::Workspace => self.refresh(cx),
+            Event::Notify(n) => self.notify(*n, front, cx),
         }
     }
 
@@ -362,24 +507,38 @@ impl Team {
         if m.status != "working" {
             self.partials.remove(&m.id);
         }
-        if let Some(chat) = self.chats.get_mut(&m.channel_id)
-            && let Some(history) = &mut chat.history
-        {
-            let change = history.take(&m);
-            chat.list.update(cx, |l, cx| {
-                // Row 0 is the line above the first message.
-                let at = match change {
-                    Some(Change::Added(at)) => {
-                        l.splice(at + 1..at + 1, 1, cx);
-                        at + 1
-                    }
-                    Some(Change::Changed(at)) => at + 1,
-                    None => return,
-                };
-                // The next one may now show its name or day differently.
-                let end = (at + 2).min(l.item_count());
-                l.remeasure_items(at..end, cx);
-            });
+        let mut places = vec![Place {
+            channel: m.channel_id.clone(),
+            thread: m.thread_id.clone(),
+        }];
+        if m.thread_id.is_none() {
+            // It can also be the first message of a thread.
+            places.push(Place::thread(&m.channel_id, &m.id));
+        }
+        for place in places {
+            let Some(chat) = self.chats.get_mut(&place) else {
+                continue;
+            };
+            if let Some(history) = &mut chat.history {
+                let change = history.take(&m);
+                chat.list.update(cx, |l, cx| {
+                    // Row 0 is the line above the first message.
+                    let at = match change {
+                        Some(Change::Added(at)) => {
+                            l.splice(at + 1..at + 1, 1, cx);
+                            at + 1
+                        }
+                        Some(Change::Changed(at)) => at + 1,
+                        None => return,
+                    };
+                    // The next one may now show its name or day differently.
+                    let end = (at + 2).min(l.item_count());
+                    l.remeasure_items(at..end, cx);
+                });
+            }
+            if let Some(at) = chat.unsent.iter().position(|u| u.is(&m)) {
+                chat.drop_unsent(at, cx);
+            }
         }
         if m.thread_id.is_none() {
             let mine = m.user_id.as_ref() == Some(&self.me.id);
@@ -401,42 +560,6 @@ impl Team {
         if self.recent.len() > RECENT {
             self.recent.pop_front();
         }
-    }
-
-    /// The open chat counts as read while someone can see it.
-    fn mark_read(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(id) = self.open.clone() else { return };
-        let loaded = self.chats.get(&id).is_some_and(|c| c.history.is_some());
-        if !loaded || !window.is_window_active() {
-            return;
-        }
-        let Some(c) = self.channel_mut(&id) else {
-            return;
-        };
-        if c.top_seq <= c.read_seq {
-            return;
-        }
-        let (was, now) = (c.read_seq, c.top_seq);
-        c.read_seq = now;
-        cx.notify();
-        let server = self.server.clone();
-        cx.spawn(async move |this, cx| {
-            let body = json!({ "seq": now, "thread_id": null });
-            let path = format!("/channels/{id}/read");
-            if server.post::<Value>(&path, body).await.is_ok() {
-                return;
-            }
-            // Show it as unread again, as every other device does.
-            let _ = this.update(cx, |this, cx| {
-                if let Some(c) = this.channel_mut(&id)
-                    && c.read_seq == now
-                {
-                    c.read_seq = was;
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// Who is at work, as far as the chats opened so far can tell.
@@ -491,9 +614,10 @@ async fn live(this: WeakEntity<Team>, cx: &mut AsyncWindowContext) {
             while let Some(first) = events.recv().await {
                 let gone = this.update_in(cx, |this, window, cx| {
                     // Everything that is waiting, so it is drawn once.
-                    this.receive(first, cx);
+                    let front = window.is_window_active();
+                    this.receive(first, front, cx);
                     while let Ok(next) = events.try_recv() {
-                        this.receive(next, cx);
+                        this.receive(next, front, cx);
                     }
                     this.mark_read(window, cx);
                     cx.notify();
@@ -541,7 +665,10 @@ async fn catch_up(
             this.connection += 1;
             this.chats
                 .iter()
-                .filter_map(|(id, c)| Some((id.clone(), c.history.as_ref()?.last_rev)))
+                .filter(|(place, _)| place.thread.is_none())
+                .filter_map(|(place, c)| {
+                    Some((place.channel.clone(), c.history.as_ref()?.last_rev))
+                })
                 .collect()
         })
         .map_err(|_| gone())?;
@@ -552,7 +679,9 @@ async fn catch_up(
                 Ok(page) => page,
                 // No longer ours to see.
                 Err(e) if e.status == 404 => {
-                    let _ = this.update(cx, |this, _| this.chats.remove(&id));
+                    let _ = this.update(cx, |this, _| {
+                        this.chats.retain(|place, _| place.channel != id);
+                    });
                     break;
                 }
                 Err(e) => return Err(e),
@@ -575,17 +704,19 @@ async fn catch_up(
         this.down = false;
         // An answer whose end we missed is already in its message.
         this.partials.clear();
+        this.pictures.retain(|_, p| !matches!(p, Picture::Broken));
         this.refresh(cx);
         this.mark_read(window, cx);
-        // Chats that couldn't load while the server was away.
-        let failed: Vec<_> = this
+        // Chats that couldn't load while the server was away. Threads come
+        // again, because their chat may not have been loaded to catch up.
+        let again: Vec<_> = this
             .chats
             .iter()
-            .filter(|(_, c)| c.history.is_none() && !c.loading)
-            .map(|(id, _)| id.clone())
+            .filter(|(place, c)| (c.history.is_none() || place.thread.is_some()) && !c.loading)
+            .map(|(place, _)| place.clone())
             .collect();
-        for id in failed {
-            this.load(id, cx);
+        for place in again {
+            this.load(place, cx);
         }
         cx.notify();
     })
@@ -594,10 +725,12 @@ async fn catch_up(
 
 impl Render for Team {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.wide = window.viewport_size().width >= px(1020.);
         // A chat that has just opened or loaded is read from now on.
-        if self.unread_open() && window.is_window_active() {
+        if window.is_window_active() && self.shown().iter().any(|p| self.news(p)) {
             cx.defer_in(window, |this, window, cx| this.mark_read(window, cx));
         }
+        self.prepare(window, cx);
         let Some(w) = self.w.clone() else {
             return div()
                 .size_full()
@@ -625,7 +758,11 @@ impl Render for Team {
                     .border_color(rgb(LINE))
                     .bg(rgb(PAPER))
                     .overflow_hidden()
-                    .child(self.chat(cx)),
+                    .child(if self.inbox {
+                        self.inbox(cx)
+                    } else {
+                        self.room(cx)
+                    }),
             )
             .into_any_element()
     }
@@ -642,20 +779,13 @@ struct Line {
 }
 
 impl Team {
-    fn unread_open(&self) -> bool {
-        let open = self.open.as_ref();
-        open.and_then(|id| self.channel(id))
-            .is_some_and(|c| c.top_seq > c.read_seq)
-            && open
-                .and_then(|id| self.chats.get(id))
-                .is_some_and(|c| c.history.is_some())
-    }
-
     fn sidebar(&self, w: &Workspace, cx: &mut Context<Self>) -> impl IntoElement {
         let guest = w.role == "guest";
         let busy = self.busy();
         let unread = |c: Option<&Channel>| c.is_some_and(|c| c.top_seq > c.read_seq);
-        let active = |c: Option<&Channel>| c.is_some_and(|c| Some(&c.id) == self.open.as_ref());
+        let active = |c: Option<&Channel>| {
+            c.is_some_and(|c| !self.inbox && Some(&c.id) == self.open.as_ref())
+        };
         let dm = |f: &dyn Fn(&Channel) -> bool| {
             w.channels.iter().find(|c| c.kind == "dm" && f(c)).cloned()
         };
@@ -767,6 +897,7 @@ impl Team {
             .flex()
             .flex_col()
             .child(div().px_3().pt_3().child(self.team_menu(w, cx)))
+            .child(div().px_3().pt_2().child(self.inbox_line(cx)))
             .child(
                 div()
                     .id("chats")
@@ -827,7 +958,7 @@ impl Team {
                                 .checked(current)
                                 .on_click(move |_, _, cx| {
                                     if !current {
-                                        me.update(cx, |_, cx| cx.emit(Leave::For(id.clone())));
+                                        me.update(cx, |t, cx| t.leave(Leave::For(id.clone()), cx));
                                     }
                                 }),
                         );
@@ -839,30 +970,112 @@ impl Team {
                     PopupMenuItem::new("Sign out")
                         .icon(gpui_kit::assets::IconName::LogOut)
                         .on_click(move |_, _, cx| {
-                            me.update(cx, |_, cx| cx.emit(Leave::SignOut));
+                            me.update(cx, |t, cx| t.leave(Leave::SignOut, cx));
                         }),
                 )
             })
     }
 
-    fn chat(&self, cx: &mut Context<Self>) -> AnyElement {
-        let open = self.open.as_ref();
-        let Some((c, chat)) = open.and_then(|id| Some((self.channel(id)?, self.chats.get(id)?)))
-        else {
+    /// The open chat, with the open thread beside it or over it.
+    fn room(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(c) = self.open.as_ref().and_then(|id| self.channel(id)) else {
             return div()
                 .p_5()
                 .text_color(rgb(SOFT))
                 .child("There are no chats here yet.")
                 .into_any_element();
         };
-        let (name, about) = self.title(c);
-        let web = format!("{}/w/{}/c/{}", self.server.address, self.id, c.id);
-        let me = cx.entity();
-        let key: SharedString = format!("messages-{}", c.id).into();
+        let thread = self.thread_place();
         div()
             .size_full()
             .flex()
             .flex_col()
+            .children(self.down.then(|| {
+                div()
+                    .id("down")
+                    .role(Aria::Status)
+                    .aria_label("No connection. Trying again.")
+                    .px_5()
+                    .py_1p5()
+                    .text_sm()
+                    .text_color(rgb(YOLK))
+                    .border_b_1()
+                    .border_color(rgb(LINE))
+                    .child("No connection. Trying again.")
+            }))
+            .children(
+                self.problem
+                    .clone()
+                    .map(|p| div().px_5().py_2().child(look::problem(p))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .when(self.wide || thread.is_none(), |d| {
+                        let place = Place::channel(&c.id);
+                        d.child(self.column(c, place, cx).flex_1())
+                    })
+                    .when_some(thread, |d, place| {
+                        let side = self.column(c, place, cx);
+                        d.child(if self.wide {
+                            side.w(px(400.))
+                                .flex_shrink_0()
+                                .border_l_1()
+                                .border_color(rgb(LINE))
+                        } else {
+                            side.flex_1()
+                        })
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn column(&self, c: &Channel, place: Place, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (mut name, mut about) = self.title(c);
+        let in_thread = place.thread.is_some();
+        if in_thread {
+            about = match c.kind.as_str() {
+                "channel" => format!("In #{}", c.name).into(),
+                _ => format!("With {name}").into(),
+            };
+            name = "Thread".into();
+        }
+        let web = format!("{}/w/{}/c/{}", self.server.address, self.id, c.id);
+        let id: SharedString = match &place.thread {
+            Some(first) => format!("thread-{first}").into(),
+            None => format!("messages-{}", c.id).into(),
+        };
+        let me = cx.entity();
+        let chat = self.chats.get(&place);
+        let list = chat.map(|chat| {
+            let place = place.clone();
+            MessageScroller::new(id.clone(), chat.list.clone(), move |i, _, cx| {
+                row(&me, &place, i, cx)
+            })
+            .with_row_style(StyleRefinement::default().p_0())
+        });
+        let composer = chat.and_then(|chat| Some(chat.composer.as_ref()?.0.clone()));
+        let drop_here = composer.clone();
+        div()
+            .id(ElementId::Name(format!("column-{id}").into()))
+            .h_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .when(in_thread, |d| {
+                d.on_action(cx.listener(|this, _: &input::Escape, _, cx| this.close_thread(cx)))
+            })
+            .drag_over::<ExternalPaths>(|s, _, _, _| s.bg(rgb(RAISED)))
+            .on_drop(move |paths: &ExternalPaths, window, cx| {
+                if let Some(composer) = &drop_here {
+                    composer.update(cx, |c, cx| {
+                        c.add_paths(paths.paths(), cx);
+                        c.focus(window, cx);
+                    });
+                }
+            })
             .child(
                 div()
                     .flex()
@@ -870,7 +1083,8 @@ impl Team {
                     .gap_3()
                     .h(px(56.))
                     .flex_shrink_0()
-                    .px_5()
+                    .pl_5()
+                    .pr_3()
                     .border_b_1()
                     .border_color(rgb(LINE))
                     .child(
@@ -888,53 +1102,23 @@ impl Team {
                             .text_color(rgb(SOFT))
                             .child(about),
                     )
-                    .when(self.down, |d| {
-                        d.child(
-                            div()
-                                .id("down")
-                                .role(Aria::Status)
-                                .aria_label("No connection. Trying again.")
-                                .flex_shrink_0()
-                                .text_sm()
-                                .text_color(rgb(YOLK))
-                                .child("No connection. Trying again."),
-                        )
+                    .child(if in_thread {
+                        Button::new("close-thread")
+                            .ghost()
+                            .icon(Icons::X)
+                            .tooltip("Close the thread")
+                            .accessibility_label("Close the thread")
+                            .on_click(cx.listener(|this, _, _, cx| this.close_thread(cx)))
+                    } else {
+                        Button::new("web")
+                            .ghost()
+                            .small()
+                            .label("Open in the browser")
+                            .on_click(move |_, _, cx| cx.open_url(&web))
                     }),
             )
-            .children(
-                self.problem
-                    .clone()
-                    .map(|p| div().px_5().py_2().child(look::problem(p))),
-            )
-            .child(
-                div().flex_1().min_h_0().child(
-                    MessageScroller::new(key, chat.list.clone(), move |i, _, cx| row(&me, i, cx))
-                        .with_row_style(StyleRefinement::default().p_0()),
-                ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .px_5()
-                    .py_2p5()
-                    .border_t_1()
-                    .border_color(rgb(LINE))
-                    .text_sm()
-                    .text_color(rgb(SOFT))
-                    .child("You can only read here for now.")
-                    .child(
-                        Button::new("web")
-                            .secondary()
-                            .small()
-                            .label("Write in the browser")
-                            .on_click(move |_, _, cx| cx.open_url(&web)),
-                    ),
-            )
-            .into_any_element()
+            .child(div().flex_1().min_h_0().children(list))
+            .children(composer)
     }
 
     fn title(&self, c: &Channel) -> (SharedString, SharedString) {
@@ -1045,21 +1229,46 @@ fn line(l: Line) -> Stateful<Div> {
         })
 }
 
-fn row(me: &Entity<Team>, i: usize, cx: &mut Cx) -> AnyElement {
+fn row(me: &Entity<Team>, place: &Place, i: usize, cx: &mut Cx) -> AnyElement {
     let team = me.read(cx);
-    let Some((id, chat)) = team
-        .open
-        .as_ref()
-        .and_then(|id| Some((id.clone(), team.chats.get(id)?)))
-    else {
+    let Some(chat) = team.chats.get(place) else {
         return div().into_any_element();
     };
-    let messages = chat.history.as_ref().map_or(&[][..], |h| &h.messages);
+    let messages = chat.messages();
+    let in_thread = place.thread.is_some();
+    if let Some(at) = i.checked_sub(1 + messages.len()) {
+        return team.unsent_row(me, place, chat, at);
+    }
     if i > 0 {
-        return match messages.get(i - 1) {
-            Some(m) => team.message(m, (i > 1).then(|| &messages[i - 2])),
-            None => div().into_any_element(),
+        let m = &messages[i - 1];
+        let wanted = team.missing_pictures(m);
+        let more = chat.history.as_ref().is_some_and(|h| h.more);
+        // What comes between the first message of a thread and the replies.
+        let under = match (i, messages.len() + chat.unsent.len()) {
+            (1, 1) if in_thread => Some("No replies yet"),
+            (1, _) if in_thread && more => Some("Newest replies"),
+            (1, _) if in_thread => Some("Replies"),
+            _ => None,
         };
+        let row = div()
+            .child(team.message(me, m, (i > 1).then(|| &messages[i - 2]), in_thread))
+            .children(under.map(|under| {
+                div()
+                    .mx_5()
+                    .mt_3()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(rgb(LINE))
+                    .text_sm()
+                    .text_color(rgb(SOFT))
+                    .child(under)
+            }))
+            .into_any_element();
+        if !wanted.is_empty() {
+            let me = me.clone();
+            cx.defer(move |cx| me.update(cx, |team, cx| team.fetch_pictures(wanted, cx)));
+        }
+        return row;
     }
     // The line above the first message.
     let line = div()
@@ -1072,7 +1281,7 @@ fn row(me: &Entity<Team>, i: usize, cx: &mut Cx) -> AnyElement {
         .gap_3()
         .items_center();
     if let Some(problem) = chat.problem.clone() {
-        let me = me.clone();
+        let (me, place) = (me.clone(), place.clone());
         return line
             .child(look::problem(problem))
             .child(
@@ -1082,18 +1291,24 @@ fn row(me: &Entity<Team>, i: usize, cx: &mut Cx) -> AnyElement {
                     .label("Try again")
                     .on_click(move |_, _, cx| {
                         me.update(cx, |team, cx| {
-                            team.load(id.clone(), cx);
+                            team.load(place.clone(), cx);
                             cx.notify();
                         })
                     }),
             )
             .into_any_element();
     }
+    if in_thread {
+        return match chat.history {
+            Some(_) => div().pt_2().into_any_element(),
+            None => line.child("Loading the thread").into_any_element(),
+        };
+    }
     let earlier = chat.history.is_some();
     if let Some(h) = &chat.history
         && !h.more
     {
-        let start = match team.channel(&id) {
+        let start = match team.channel(&place.channel) {
             Some(c) if messages.is_empty() && c.kind == "dm" => "Nothing was said here yet.",
             Some(c) if c.kind == "channel" => "This is where the channel starts.",
             _ => "This is where your chat starts.",
@@ -1102,8 +1317,8 @@ fn row(me: &Entity<Team>, i: usize, cx: &mut Cx) -> AnyElement {
     }
     if earlier && !chat.loading {
         // Close enough to the top to be drawn, so the next page is needed.
-        let me = me.clone();
-        cx.defer(move |cx| me.update(cx, |team, cx| team.load(id, cx)));
+        let (me, place) = (me.clone(), place.clone());
+        cx.defer(move |cx| me.update(cx, |team, cx| team.load(place, cx)));
     }
     line.child(if earlier {
         "Loading earlier messages"
@@ -1151,7 +1366,13 @@ fn bytes(n: i64) -> String {
 }
 
 impl Team {
-    fn message(&self, m: &Message, before: Option<&Message>) -> AnyElement {
+    fn message(
+        &self,
+        me: &Entity<Team>,
+        m: &Message,
+        before: Option<&Message>,
+        in_thread: bool,
+    ) -> AnyElement {
         let new_day =
             before.is_none_or(|b| local(b.created_at).date() != local(m.created_at).date());
         let follows = follows(m, before);
@@ -1167,7 +1388,16 @@ impl Team {
         };
         let time = local(m.created_at).strftime("%-I:%M %p").to_string();
         let soft = || div().text_sm().text_color(rgb(SOFT));
+        // Threads are one deep, and a message needs to be sent first.
+        let to_thread = (!in_thread && !m.id.is_empty()).then(|| {
+            let (me, first) = (me.clone(), m.id.clone());
+            move |_: &ClickEvent, _: &mut Window, cx: &mut Cx| {
+                me.update(cx, |team, cx| team.go_thread(first.clone(), cx))
+            }
+        });
+        let replies = m.thread.as_ref().filter(|t| t.replies > 0 && !in_thread);
         div()
+            .group("message")
             .when(new_day, |d| {
                 d.child(
                     div()
@@ -1182,6 +1412,7 @@ impl Team {
             })
             .child(
                 div()
+                    .relative()
                     .flex()
                     .gap_3()
                     .px_5()
@@ -1226,13 +1457,7 @@ impl Team {
                                 )
                             })
                             .child(self.body(m))
-                            .children(m.files.iter().map(|f| {
-                                soft().mt_1().child(if f.deleted {
-                                    format!("{} was deleted", f.name)
-                                } else {
-                                    format!("File: {} ({})", f.name, bytes(f.size))
-                                })
-                            }))
+                            .children(m.files.iter().map(|f| self.file(me, f)))
                             .children(m.notes.iter().map(|n| {
                                 let place = match n.level.as_str() {
                                     "team" => "team memory",
@@ -1242,13 +1467,40 @@ impl Team {
                                 };
                                 soft().mt_1().child(format!("Saved to {place}: {}", n.text))
                             }))
-                            .children(m.thread.as_ref().filter(|t| t.replies > 0).map(|t| {
-                                soft().mt_1().child(match t.replies {
+                            .children(replies.zip(to_thread.clone()).map(|(t, open)| {
+                                let label = match t.replies {
                                     1 => "1 reply".into(),
                                     n => format!("{n} replies"),
-                                })
+                                };
+                                div().mt_1().flex().child(
+                                    Button::new(ElementId::Name(
+                                        format!("replies-{}", m.id).into(),
+                                    ))
+                                    .secondary()
+                                    .small()
+                                    .icon(Icons::MessageSquareReply)
+                                    .label(label)
+                                    .on_click(open),
+                                )
                             })),
-                    ),
+                    )
+                    .children(to_thread.map(|open| {
+                        div()
+                            .absolute()
+                            .top(px(if follows { -6. } else { 8. }))
+                            .right(px(20.))
+                            .invisible()
+                            .group_hover("message", |s| s.visible())
+                            .child(
+                                Button::new(ElementId::Name(format!("reply-{}", m.id).into()))
+                                    .secondary()
+                                    .small()
+                                    .icon(Icons::MessageSquareReply)
+                                    .tooltip("Reply in a thread")
+                                    .accessibility_label("Reply in a thread")
+                                    .on_click(open),
+                            )
+                    })),
             )
             .into_any_element()
     }

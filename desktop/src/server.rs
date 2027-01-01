@@ -1,6 +1,6 @@
 //! Talks to a Crewhatch server. GPUI has its own way of running things that
 //! the network libraries don't know, so they run on tokio, on the side.
-use crate::types::Event;
+use crate::types::{Event, FileInfo};
 use futures::StreamExt;
 use reqwest::{Method, StatusCode, Url, header};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -47,6 +47,9 @@ impl Refused {
         Self::new(0, "That address doesn't answer like a Crewhatch server.")
     }
 }
+
+/// Long enough for the largest file on a slow line.
+const SLOW: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone)]
 pub struct Server {
@@ -125,15 +128,24 @@ impl Server {
         path: &str,
         body: Option<Value>,
     ) -> Result<(header::HeaderMap, Vec<u8>), Refused> {
-        let mut ask = self
-            .http
-            .request(method, format!("{}/api{path}", self.address));
-        if !self.cookie.is_empty() {
-            ask = ask.header(header::COOKIE, &*self.cookie);
-        }
+        let mut ask = self.ask(method, path);
         if let Some(body) = body {
             ask = ask.json(&body);
         }
+        Self::run(ask).await
+    }
+
+    fn ask(&self, method: Method, path: &str) -> reqwest::RequestBuilder {
+        let ask = self
+            .http
+            .request(method, format!("{}/api{path}", self.address));
+        if self.cookie.is_empty() {
+            return ask;
+        }
+        ask.header(header::COOKIE, &*self.cookie)
+    }
+
+    async fn run(ask: reqwest::RequestBuilder) -> Result<(header::HeaderMap, Vec<u8>), Refused> {
         net()
             .spawn(async move {
                 let answer = ask.send().await.map_err(|_| Refused::unreachable())?;
@@ -165,6 +177,34 @@ impl Server {
 
     pub async fn post<T: DeserializeOwned>(&self, path: &str, body: Value) -> Result<T, Refused> {
         self.call(Method::POST, path, Some(body)).await
+    }
+
+    /// Puts a file on the server. It belongs to no message until one is sent.
+    pub async fn upload(
+        &self,
+        channel: &str,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<FileInfo, Refused> {
+        let ask = self
+            .ask(Method::POST, &format!("/channels/{channel}/files"))
+            .query(&[("name", name)])
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .timeout(SLOW)
+            .body(bytes);
+        let (_, bytes) = Self::run(ask).await?;
+        serde_json::from_slice(&bytes).map_err(|_| Refused::stranger())
+    }
+
+    pub async fn download(&self, file: &str) -> Result<Vec<u8>, Refused> {
+        let ask = self
+            .ask(Method::GET, &format!("/files/{file}?download=1"))
+            .timeout(SLOW);
+        Ok(Self::run(ask).await?.1)
+    }
+
+    pub async fn delete(&self, path: &str) -> Result<(), Refused> {
+        self.send(Method::DELETE, path, None).await.map(|_| ())
     }
 
     /// Asked before signing in, so a password never goes to some other site
@@ -366,6 +406,22 @@ mod tests {
 
             let e = Server::new("http://127.0.0.1:1", "").get::<Value>("/me").await.unwrap_err();
             assert_eq!(e.status, 0);
+        });
+    }
+
+    #[test]
+    fn files_go_up_and_come_down() {
+        net().block_on(async {
+            let (at, asked) = once("HTTP/1.1 201 OK\r\ncontent-length: 38\r\n\r\n{\"id\":\"f\",\"name\":\"a b&c.txt\",\"size\":2}").await;
+            let s = Server::new(&at, "crewhatch=abc");
+            let f = s.upload("c1", "a b&c.txt", b"hi".to_vec()).await.unwrap();
+            assert_eq!((f.id.as_str(), f.size), ("f", 2));
+            let asked = asked.await.unwrap();
+            assert!(asked.starts_with("POST /api/channels/c1/files?name=a+b%26c.txt "));
+            assert!(asked.to_lowercase().contains("cookie: crewhatch=abc") && asked.ends_with("hi"));
+
+            let (at, _) = once("HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi").await;
+            assert_eq!(Server::new(&at, "").download("f").await.unwrap(), b"hi");
         });
     }
 

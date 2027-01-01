@@ -5,3 +5,6 @@ runners
 web/node_modules
 web/dist
 desktop
+backups
+deploy
+handoff

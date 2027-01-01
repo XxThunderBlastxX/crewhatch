@@ -1,0 +1,14 @@
+# The https address in front of Crewhatch. Caddy gets the certificate and renews it.
+{
+	admin off
+	grace_period 5s
+}
+
+{$CREWHATCH_URL} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy 127.0.0.1:8080 {
+		# While Crewhatch restarts, people wait a moment instead of seeing an error.
+		lb_try_duration 20s
+	}
+}

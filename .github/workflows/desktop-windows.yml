@@ -5,6 +5,7 @@ name: Desktop on Windows
 
 on:
   push:
+    branches: ["**"] # not tags, which would start it whatever they changed
     paths: ["desktop/**", "!desktop/**.md", "!desktop/packaging/**", "!desktop/mac-app.sh", ".github/workflows/desktop-windows.yml", ".github/measure-window.ps1"]
   workflow_dispatch:
 

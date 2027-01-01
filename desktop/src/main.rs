@@ -4,6 +4,7 @@
 
 mod app;
 mod compose;
+mod faces;
 mod files;
 mod history;
 mod keep;
@@ -17,7 +18,7 @@ mod types;
 use gpui_kit::component::input;
 use gpui_kit::*;
 
-gpui_kit::actions!(crewhatch, [Quit]);
+gpui_kit::actions!(crewhatch, [Quit, Search]);
 
 fn main() {
     gpui_kit::application().with_assets(look::Assets).run(|cx| {
@@ -33,7 +34,17 @@ fn main() {
         } else {
             "ctrl-q"
         };
-        cx.bind_keys([KeyBinding::new(quit, Quit, None)]);
+        let search = if cfg!(target_os = "macos") {
+            "cmd-k"
+        } else {
+            "ctrl-k"
+        };
+        cx.bind_keys([
+            KeyBinding::new(quit, Quit, None),
+            KeyBinding::new(search, Search, None),
+            // In a text box too, where Ctrl+K would delete the rest of the line.
+            KeyBinding::new(search, Search, Some("Input")),
+        ]);
         // Without an Edit menu a Mac doesn't pass copy and paste on.
         cx.set_menus([
             Menu::new("Crewhatch").items([MenuItem::action("Quit Crewhatch", Quit)]),
@@ -45,6 +56,8 @@ fn main() {
                 MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
                 MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
                 MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+                MenuItem::separator(),
+                MenuItem::action("Search or Jump to…", Search),
             ]),
         ]);
         let options = WindowOptions {

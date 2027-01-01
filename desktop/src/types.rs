@@ -32,12 +32,14 @@ pub struct Catalog {
     pub roles: Vec<Role>,
 }
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Role {
     pub id: String,
     pub title: SharedString,
     pub color: String,
+    /// Which animal it is.
+    pub look: String,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -116,6 +118,7 @@ pub struct Message {
     pub job: Option<Job>,
     pub action: Option<Action>,
     pub request: Option<BotRequest>,
+    pub task: Option<Task>,
     #[serde(deserialize_with = "list")]
     pub notes: Vec<Note>,
     #[serde(deserialize_with = "list")]
@@ -131,6 +134,12 @@ pub struct Thread {
 #[derive(Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Job {
+    pub id: String,
+    pub requested_by: String,
+    pub agent: String,
+    pub branch: String,
+    /// What changed, as git says it. The last line is the sum.
+    pub diffstat: String,
     pub repo: String,
     pub task: String,
     pub status: String,
@@ -140,6 +149,13 @@ pub struct Job {
 #[derive(Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Action {
+    pub id: String,
+    pub requested_by: String,
+    pub decided_by: Option<String>,
+    /// Exactly what the tool will get.
+    pub input: serde_json::Map<String, serde_json::Value>,
+    pub result: String,
+    pub created_at: Timestamp,
     pub source: String,
     pub title: String,
     pub status: String,
@@ -148,11 +164,82 @@ pub struct Action {
 #[derive(Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct BotRequest {
+    pub id: String,
+    pub context: String,
+    pub wants: String,
+    pub question: String,
+    pub reply: String,
+    /// The same was answered a moment ago, so nobody did it twice.
+    pub reused: bool,
     pub from_bot: String,
     pub to_bot: String,
     pub goal: String,
     pub status: String,
     pub answer: SharedString,
+}
+
+/// Everything teammates do because of one message.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Task {
+    pub id: String,
+    pub requested_by: String,
+    pub status: String,
+    pub stopped_by: Option<String>,
+}
+
+/// One line of what a coding job is doing.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct JobEvent {
+    pub job_id: String,
+    pub n: i64,
+    pub kind: String,
+    pub text: SharedString,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct JobEvents {
+    #[serde(deserialize_with = "list")]
+    pub events: Vec<JobEvent>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Results {
+    #[serde(deserialize_with = "list")]
+    pub messages: Vec<Found>,
+    #[serde(deserialize_with = "list")]
+    pub files: Vec<FoundFile>,
+    pub more: bool,
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Found {
+    pub id: String,
+    pub channel_id: String,
+    pub thread_id: Option<String>,
+    pub user_id: Option<String>,
+    pub bot_id: Option<String>,
+    /// The part with the words in it.
+    pub text: SharedString,
+    pub at: Timestamp,
+    /// Asks for what is older than this one.
+    pub cursor: i64,
+}
+
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct FoundFile {
+    pub channel_id: String,
+    pub thread_id: Option<String>,
+    pub message_id: String,
+    pub user_id: String,
+    pub name: SharedString,
+    pub size: i64,
+    pub sent_at: Timestamp,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -214,6 +301,7 @@ pub enum Event {
     /// Something about the team changed: ask for it again.
     Workspace,
     Notify(Box<Notice>),
+    Job(JobEvent),
 }
 
 impl Event {
@@ -253,6 +341,7 @@ impl Event {
                 }
             }
             "workspace" => Self::Workspace,
+            "job.event" => Self::Job(serde_json::from_value(raw.data).ok()?),
             "notify" => Self::Notify(serde_json::from_value(raw.data).ok()?),
             _ => return None,
         })

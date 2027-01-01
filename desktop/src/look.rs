@@ -1,4 +1,6 @@
 //! Colours and small pieces every screen uses. They match web/src/style.css.
+use crate::faces;
+pub use crate::faces::Mood;
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -65,19 +67,28 @@ gpui_kit::assets::icon_assets!(
         Hash,
         Lock,
         LogOut,
+        GitBranch,
+        Search,
+        Square,
+        ChevronRight,
+        ChevronDown,
         MessageSquareReply,
         Paperclip,
         X,
     ]
 );
 
-/// The kit's own icons, a few more, and the picture of an egg.
+/// The kit's own icons, a few more, and the pictures of the
+/// egg and the animals.
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if path == "mark.svg" {
             return Ok(Some(Cow::Borrowed(include_bytes!("../assets/mark.svg"))));
+        }
+        if let Some(face) = faces::picture(path) {
+            return Ok(Some(Cow::Owned(face)));
         }
         match Extra.load(path)? {
             Some(found) => Ok(Some(found)),
@@ -125,22 +136,12 @@ pub fn person(name: &str, size: f32) -> Div {
         .text_color(rgb(INK))
 }
 
-/// An AI teammate is square, in the colour of its role.
-pub fn bot(name: &str, color: &str, size: f32) -> Div {
-    let hue = match color {
-        "amber" => 0xffb52e,
-        "blue" => 0x4b9dff,
-        "green" => 0x4fd07f,
-        "pink" => 0xff86bd,
-        "coral" => 0xff7a5c,
-        "violet" => 0xa684ff,
-        "teal" => 0x2fc9bd,
-        _ => SOFT,
-    };
-    face(size, name)
-        .rounded(px(size * 0.3))
-        .bg(rgb(hue))
-        .text_color(rgb(VOID))
+/// An AI teammate is an animal. Its role decides which, and the colour.
+pub fn bot(role: Option<&crate::types::Role>, mood: Mood, size: f32) -> Img {
+    let (animal, color) = role.map_or(("", ""), |r| (&r.look, &r.color));
+    img(faces::path(animal, color, mood))
+        .size(px(size))
+        .flex_shrink_0()
 }
 
 /// Something went wrong, in the colour for that, read out by screen readers.

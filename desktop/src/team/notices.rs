@@ -235,7 +235,7 @@ impl Team {
         });
     }
 
-    fn show_message(&mut self, at: Place, message: String, cx: &mut Context<Self>) {
+    pub(super) fn show_message(&mut self, at: Place, message: String, cx: &mut Context<Self>) {
         if self.channel(&at.channel).is_none() {
             self.problem = Some("That chat isn't here any more.".into());
             return cx.notify();
@@ -246,28 +246,55 @@ impl Team {
             self.go_thread(first.clone(), cx);
         }
         self.jump = Some((at, message));
+        self.jumps = 0;
         self.try_jump(cx);
     }
 
-    /// Scrolls to the message someone asked for. An old one that isn't loaded
-    /// stays where it is, above the newest ones.
+    /// Scrolls to the message someone asked for, and goes back through the
+    /// chat for one that isn't loaded yet.
     pub(super) fn try_jump(&mut self, cx: &mut Context<Self>) {
-        let Some((at, message)) = &self.jump else {
+        // 25 pages of 200. Going further would take longer than anyone waits.
+        const MOST: u32 = 25;
+        let Some((at, message)) = self.jump.clone() else {
             return;
         };
-        let Some(chat) = self.chats.get(at).filter(|c| c.history.is_some()) else {
+        let Some(chat) = self.chats.get(&at) else {
             return;
         };
-        let all = chat.messages();
+        let Some(history) = chat.history.as_ref().filter(|_| !chat.loading) else {
+            return;
+        };
+        let all = &history.messages;
+        let Some(i) = all.iter().position(|m| m.id == message) else {
+            if history.more && at.thread.is_none() && self.jumps < MOST {
+                self.jumps += 1;
+                return self.load(at, cx);
+            }
+            self.jump = None;
+            self.problem = Some("That message is too far back to jump to, or it's gone.".into());
+            return cx.notify();
+        };
         // The newest is in sight anyway, and the list keeps following there.
-        if let Some(i) = all.iter().position(|m| m.id == *message)
-            && i + 1 < all.len()
-        {
+        if i + 1 < all.len() {
             chat.list.update(cx, |l, cx| {
                 l.scroll_to_item(i + 1, cx);
             });
         }
         self.jump = None;
+        self.lit = Some(message.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(2500))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.lit.as_ref() == Some(&message) {
+                    this.lit = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn inbox_line(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -283,8 +310,9 @@ impl Team {
             unread: self.unread > 0,
             active: self.inbox,
         })
-        .on_click(cx.listener(|this, _, _, cx| {
+        .on_click(cx.listener(|this, _, window, cx| {
             this.inbox = true;
+            window.focus(&this.keys, cx);
             this.problem = None;
             this.load_notices(cx);
             cx.notify();
@@ -295,8 +323,8 @@ impl Team {
         let rows = self.notices.iter().map(|n| {
             let bot = n.from_bot.as_ref().and_then(|id| self.bot(id));
             let face = match bot {
-                Some(b) => look::bot(&b.name, self.color(b), 32.),
-                None => look::person(&self.who(n), 32.),
+                Some(b) => look::bot(self.role(b), Mood::Idle, 34.).into_any_element(),
+                None => look::person(&self.who(n), 32.).into_any_element(),
             };
             let (at, message) = (place(n), n.message_id.clone());
             let title = self.title_of(n);

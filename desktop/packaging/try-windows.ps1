@@ -3,7 +3,9 @@
 $ErrorActionPreference = "Stop"
 Set-Location "$PSScriptRoot\.."
 New-Item -ItemType Directory -Force shots | Out-Null
-function Check($ok, $what) { if (-not $ok) { throw "Failed: $what" }; "ok: $what" }
+# Goes on after a failure, so one run shows everything that is wrong.
+$script:failed = 0
+function Check($ok, $what) { if ($ok) { "ok: $what" } else { "FAILED: $what"; $script:failed++ } }
 
 $setup = (Get-Item target\installers\*-windows-setup.exe).FullName
 $p = Start-Process $setup "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/LOG=$PWD\shots\install.txt" -PassThru -Wait
@@ -14,8 +16,11 @@ $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Crewhatch.lnk"
 Check (Test-Path $exe) "the program is there"
 Check (Test-Path $link) "it is in the Start menu"
 Check ((Get-Item $exe).VersionInfo.ProductName -eq "Crewhatch") "it has its name"
-$known = (New-Object -ComObject Shell.Application).NameSpace("shell:AppsFolder").Items() | Where-Object { $_.Path -eq "Crewhatch.Desktop" }
-Check $known "Windows knows it by the name its notifications use"
+# Read from the shortcut, because Windows lists new apps only some time later.
+$item = (New-Object -ComObject Shell.Application).NameSpace((Split-Path $link)).ParseName("Crewhatch.lnk")
+$name = $item.ExtendedProperty("System.AppUserModel.ID")
+"The shortcut's name for notifications: '$name'"
+Check ($name -eq "Crewhatch.Desktop") "the shortcut has the name its notifications use"
 
 $app = Start-Process $exe -PassThru
 Start-Sleep 8
@@ -33,3 +38,4 @@ $p = Start-Process "$folder\unins000.exe" "/VERYSILENT", "/SUPPRESSMSGBOXES", "/
 foreach ($i in 1..20) { if (Test-Path $folder) { Start-Sleep 1 } }
 Check (-not (Test-Path $folder)) "removing it leaves no program behind"
 Check (-not (Test-Path $link)) "and nothing in the Start menu"
+if ($script:failed) { exit 1 }

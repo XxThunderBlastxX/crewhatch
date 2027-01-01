@@ -1,6 +1,8 @@
 //! One team: its chats on the left, the open one on the right, kept live.
+mod cards;
 mod files;
 mod notices;
+mod search;
 mod sending;
 
 use crate::compose::{Composer, Said};
@@ -11,6 +13,7 @@ use crate::text;
 use crate::types::{
     Bot, Catalog, Channel, Event, Me, Member, Message, Notice, Page, Role, Workspace,
 };
+use cards::{Acting, Progress};
 use files::{Keeping, Picture};
 use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -21,6 +24,7 @@ use gpui_kit::component::{Icon, IconName, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{App as Cx, Role as Aria, *};
 use jiff::{Timestamp, ToSpan, tz::TimeZone};
+use search::Searching;
 use sending::Unsent;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -96,8 +100,19 @@ pub struct Team {
     wide: bool,
     /// The message box that was just opened gets the keyboard.
     focus: bool,
-    /// A message to show once its chat is loaded.
+    /// A message to show once it is loaded, and how often we went back for it.
     jump: Option<(Place, String)>,
+    jumps: u32,
+    /// The message someone just jumped to, lit up for a moment.
+    lit: Option<String>,
+    searching: Option<Searching>,
+    /// Gets the keyboard when no text box is there to have it.
+    keys: FocusHandle,
+    /// Approving, starting and stopping, by what it is about.
+    acting: HashMap<String, Acting>,
+    jobs: HashMap<String, Progress>,
+    /// Parts of cards that someone opened or closed.
+    unfolded: HashMap<String, bool>,
     chats: HashMap<Place, Chat>,
     notices: Vec<Notice>,
     unread: usize,
@@ -164,6 +179,13 @@ impl Team {
             wide: true,
             focus: false,
             jump: None,
+            jumps: 0,
+            lit: None,
+            searching: None,
+            keys: cx.focus_handle(),
+            acting: HashMap::new(),
+            jobs: HashMap::new(),
+            unfolded: HashMap::new(),
             chats: HashMap::new(),
             notices: vec![],
             unread: 0,
@@ -265,8 +287,12 @@ impl Team {
     fn member(&self, id: &str) -> Option<&Member> {
         self.w.as_ref()?.members.iter().find(|m| m.id == id)
     }
-    fn color(&self, bot: &Bot) -> &str {
-        self.roles.get(&bot.role_id).map_or("", |r| &r.color)
+    fn role(&self, bot: &Bot) -> Option<&Role> {
+        self.roles.get(&bot.role_id)
+    }
+    fn admin(&self) -> bool {
+        let role = self.w.as_ref().map(|w| w.role.as_str());
+        matches!(role, Some("owner" | "admin"))
     }
     /// The other person in a private chat with one.
     fn other(&self, c: &Channel) -> Option<&Member> {
@@ -293,6 +319,7 @@ impl Team {
 
     fn go(&mut self, id: String, cx: &mut Context<Self>) {
         self.problem = None;
+        self.jump = None;
         self.inbox = false;
         self.focus = true;
         if self.open.as_ref() != Some(&id) {
@@ -409,9 +436,14 @@ impl Team {
         let started = self.connection;
         let server = self.server.clone();
         let id = &place.channel;
+        // More at once, to get far back to a message.
+        let many = match &self.jump {
+            Some((to, _)) if *to == place => "&limit=200",
+            _ => "",
+        };
         let path = match (&place.thread, before) {
             (Some(first), _) => format!("/channels/{id}/threads/{first}"),
-            (None, Some(seq)) => format!("/channels/{id}/messages?before={seq}"),
+            (None, Some(seq)) => format!("/channels/{id}/messages?before={seq}{many}"),
             (None, None) => format!("/channels/{id}/messages"),
         };
         cx.spawn(async move |this, cx| {
@@ -428,6 +460,7 @@ impl Team {
                     Err(e) => {
                         chat.problem = Some(e.message.into());
                         let list = chat.list.clone();
+                        this.jump = None;
                         return list.update(cx, |l, cx| {
                             l.remeasure_items(0..1, cx);
                         });
@@ -441,7 +474,7 @@ impl Team {
                 }
                 if let Some(history) = &mut chat.history {
                     let n = history.older(page);
-                    return chat.list.update(cx, |l, cx| {
+                    chat.list.update(cx, |l, cx| {
                         let at_top = !l.is_following_tail() && l.logical_scroll_top().item_ix == 0;
                         l.splice(1..1, n, cx);
                         // The first line and the day above the old first row.
@@ -454,6 +487,7 @@ impl Team {
                             l.scroll_to_item(n + 1, cx);
                         }
                     });
+                    return this.try_jump(cx);
                 }
                 // Something may have been said between that page and the
                 // connection we have now, so ask once more.
@@ -500,7 +534,21 @@ impl Team {
             }
             Event::Workspace => self.refresh(cx),
             Event::Notify(n) => self.notify(*n, front, cx),
+            Event::Job(e) => self.progress(vec![e], cx),
         }
+    }
+
+    /// The height of these messages may have changed.
+    fn remeasure(&self, which: impl Fn(&Message) -> bool, cx: &mut Context<Self>) {
+        for chat in self.chats.values() {
+            let Some(at) = chat.messages().iter().position(&which) else {
+                continue;
+            };
+            chat.list.update(cx, |l, cx| {
+                l.remeasure_items(at + 1..at + 2, cx);
+            });
+        }
+        cx.notify();
     }
 
     fn take(&mut self, m: Message, cx: &mut Context<Self>) {
@@ -705,6 +753,10 @@ async fn catch_up(
         // An answer whose end we missed is already in its message.
         this.partials.clear();
         this.pictures.retain(|_, p| !matches!(p, Picture::Broken));
+        // What jobs did meanwhile is asked for when it is shown.
+        for job in this.jobs.values_mut() {
+            job.asked = false;
+        }
         this.refresh(cx);
         this.mark_read(window, cx);
         // Chats that couldn't load while the server was away. Threads come
@@ -744,6 +796,9 @@ impl Render for Team {
                 .into_any_element();
         };
         div()
+            .track_focus(&self.keys)
+            .on_action(cx.listener(|this, _: &crate::Search, window, cx| this.search(window, cx)))
+            .relative()
             .size_full()
             .flex()
             .child(self.sidebar(&w, cx))
@@ -764,6 +819,7 @@ impl Render for Team {
                         self.room(cx)
                     }),
             )
+            .children(self.search_panel(cx))
             .into_any_element()
     }
 }
@@ -829,9 +885,13 @@ impl Team {
                     (role.map(|r| r.title.clone()).unwrap_or_default(), SOFT)
                 }
             };
+            let mood = match busy.get(b.id.as_str()) {
+                Some(true) => Mood::Asking,
+                _ => Mood::Idle,
+            };
             let row = line(Line {
                 key: b.id.clone(),
-                icon: look::bot(&b.name, self.color(b), 32.).into_any_element(),
+                icon: look::bot(self.role(b), mood, 34.).into_any_element(),
                 name: b.name.clone(),
                 note: "",
                 under: Some(under),
@@ -897,7 +957,13 @@ impl Team {
             .flex()
             .flex_col()
             .child(div().px_3().pt_3().child(self.team_menu(w, cx)))
-            .child(div().px_3().pt_2().child(self.inbox_line(cx)))
+            .child(
+                div()
+                    .px_3()
+                    .pt_2()
+                    .child(self.search_line(cx))
+                    .child(self.inbox_line(cx)),
+            )
             .child(
                 div()
                     .id("chats")
@@ -1008,6 +1074,17 @@ impl Team {
                     .clone()
                     .map(|p| div().px_5().py_2().child(look::problem(p))),
             )
+            .children(self.jump.is_some().then(|| {
+                div()
+                    .id("jumping")
+                    .role(Aria::Status)
+                    .aria_label("Going back to that message")
+                    .px_5()
+                    .py_1p5()
+                    .text_sm()
+                    .text_color(rgb(SOFT))
+                    .child("Going back to that message")
+            }))
             .child(
                 div()
                     .flex_1()
@@ -1264,9 +1341,17 @@ fn row(me: &Entity<Team>, place: &Place, i: usize, cx: &mut Cx) -> AnyElement {
                     .child(under)
             }))
             .into_any_element();
-        if !wanted.is_empty() {
+        let job = team.missing_progress(m);
+        if !wanted.is_empty() || job.is_some() {
             let me = me.clone();
-            cx.defer(move |cx| me.update(cx, |team, cx| team.fetch_pictures(wanted, cx)));
+            cx.defer(move |cx| {
+                me.update(cx, |team, cx| {
+                    team.fetch_pictures(wanted, cx);
+                    if let Some(job) = job {
+                        team.fetch_progress(job, cx);
+                    }
+                })
+            });
         }
         return row;
     }
@@ -1383,8 +1468,8 @@ impl Team {
             .or(person.map(|p| p.name.clone()))
             .unwrap_or("Someone who left".into());
         let face = match bot {
-            Some(b) => look::bot(&b.name, self.color(b), 36.),
-            None => look::person(&name, 36.),
+            Some(b) => look::bot(self.role(b), cards::mood(m), 36.).into_any_element(),
+            None => look::person(&name, 36.).into_any_element(),
         };
         let time = local(m.created_at).strftime("%-I:%M %p").to_string();
         let soft = || div().text_sm().text_color(rgb(SOFT));
@@ -1398,6 +1483,9 @@ impl Team {
         let replies = m.thread.as_ref().filter(|t| t.replies > 0 && !in_thread);
         div()
             .group("message")
+            .when(self.lit.as_ref() == Some(&m.id), |d| {
+                d.bg(rgb(YOLK).opacity(0.14))
+            })
             .when(new_day, |d| {
                 d.child(
                     div()
@@ -1456,7 +1544,8 @@ impl Team {
                                         .child(soft().flex_shrink_0().child(time)),
                                 )
                             })
-                            .child(self.body(m))
+                            .child(self.body(me, m))
+                            .children(self.task_line(me, m))
                             .children(m.files.iter().map(|f| self.file(me, f)))
                             .children(m.notes.iter().map(|n| {
                                 let place = match n.level.as_str() {
@@ -1504,115 +1593,6 @@ impl Team {
             )
             .into_any_element()
     }
-
-    fn body(&self, m: &Message) -> AnyElement {
-        let partial = self.partials.get(&m.id);
-        if let Some(a) = &m.action {
-            let (said, color) = match a.status.as_str() {
-                "waiting" => ("Waiting for a yes, which you can give in the browser", YOLK),
-                "approved" | "running" => ("Working", LEAF),
-                "done" => ("Done", LEAF),
-                "failed" => ("Didn't work", ALARM),
-                "declined" => ("Declined", SOFT),
-                _ => ("", SOFT),
-            };
-            return card(said, color, &a.source, &a.title, None::<Div>);
-        }
-        if let Some(j) = &m.job {
-            let (said, color) = match j.status.as_str() {
-                "proposed" => ("Waiting for a yes, which you can give in the browser", YOLK),
-                "queued" => ("Waiting for the computer", SOFT),
-                "running" => ("Working", LEAF),
-                "done" => ("Finished", LEAF),
-                "failed" => ("Didn't finish", ALARM),
-                "stopped" => ("Stopped", SOFT),
-                _ => ("", SOFT),
-            };
-            let end = (!j.summary.is_empty()).then(|| text::view(&m.id, &j.summary));
-            return card(said, color, &j.repo, &j.task, end);
-        }
-        if let Some(r) = &m.request {
-            let (said, color) = match r.status.as_str() {
-                "working" => ("Working on it", LEAF),
-                "question" => ("Asked a question back", SOFT),
-                "done" => ("Answered", LEAF),
-                "declined" => ("Declined", SOFT),
-                "failed" => ("Didn't work", ALARM),
-                "stopped" => ("Stopped", SOFT),
-                _ => ("", SOFT),
-            };
-            let name = |id: &str| {
-                self.bot(id)
-                    .map_or("a teammate".into(), |b| b.name.to_string())
-            };
-            let who = format!("{} asked {}", name(&r.from_bot), name(&r.to_bot));
-            let answer = match partial {
-                Some(partial) if r.status == "working" => partial,
-                _ => &r.answer,
-            };
-            let end = (!answer.is_empty()).then(|| text::view(&m.id, answer));
-            return card(said, color, &who, &r.goal, end);
-        }
-        if m.status == "working" {
-            return match partial {
-                Some(partial) => text::view(&m.id, partial).into_any_element(),
-                None => div()
-                    .id("writing")
-                    .role(Aria::Status)
-                    .aria_label("Writing an answer")
-                    .text_color(rgb(SOFT))
-                    .child("Writing an answer")
-                    .into_any_element(),
-            };
-        }
-        if m.body.is_empty() {
-            return div().into_any_element();
-        }
-        div()
-            .when(m.status == "error", |d| d.text_color(rgb(ALARM)))
-            .child(text::view(&m.id, &m.body))
-            .into_any_element()
-    }
-}
-
-/// Something a teammate does or wants to do. Its buttons come later.
-fn card(
-    said: &'static str,
-    color: u32,
-    who: &str,
-    what: &str,
-    end: Option<impl IntoElement>,
-) -> AnyElement {
-    div()
-        .mt_1()
-        .max_w(px(680.))
-        .p_3()
-        .rounded(px(14.))
-        .border_1()
-        .border_color(rgb(LINE))
-        .bg(rgb(RAISED))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_x_2()
-                .text_sm()
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(color))
-                        .child(said),
-                )
-                .child(div().text_color(rgb(SOFT)).child(who.to_string())),
-        )
-        .child(
-            div()
-                .mt_1()
-                .font_weight(FontWeight::MEDIUM)
-                .child(what.to_string()),
-        )
-        .children(end.map(|e| div().mt_2().child(e)))
-        .into_any_element()
 }
 
 #[cfg(test)]

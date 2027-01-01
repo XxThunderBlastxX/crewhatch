@@ -16,13 +16,18 @@ On a Mac, pack it to get notifications too, because macOS shows them only from a
 open target/Crewhatch.app
 ```
 
-**What works:** signing in with an email and password, your teams, channels and private chats, older messages, and new messages and answers as they are written. You can send messages, tag teammates with `@`, reply in threads, and attach and save files. Notifications come when someone tags you, replies, answers or writes to you. After a lost connection it catches up by itself.
+**What works:** signing in with an email and password, your teams, channels and private chats, older messages, and new messages and answers as they are written. You can send messages, tag teammates with `@`, reply in threads, and attach and save files. Notifications come when someone tags you, replies, answers or writes to you. You can search, approve or decline what a teammate wants to do, and start, follow and stop coding jobs. After a lost connection it catches up by itself.
 
-**What doesn't yet:** search, approvals, starting coding jobs, adding people, settings, the bots' animal faces and signing in with Google. "Open in the browser" at the top of a chat takes you there.
+**What doesn't yet:** adding people, settings, signing in with Google, and writing a coding job yourself. Ask an AI teammate for a job and it proposes one, or use "Open in the browser" at the top of a chat.
+
+- **Search:** Cmd+K, or Ctrl+K on Windows and Linux. It finds chats, people, messages and files. The arrow keys move through the results and Enter opens one.
+- **Old messages:** opening a result goes back through the chat until it reaches the message, up to about 5,000 messages. Further back than that it says so.
+- **Approvals:** the card shows everything that will be done. The person who asked and the team's admins can say yes, for one day.
+- **Coding jobs** run on your own computer through `crewhatch-runner`, as in the web app. Only the person who asked can start one. Admins can stop it too.
 
 - **Writing:** Enter sends, Shift+Enter starts a new line. Files can be chosen, pasted or dropped on a chat: up to 10 in a message, 25 MB each. What you started to write stays in its chat until you quit the app.
 - **When a message can't be sent** it stays at the end of the chat, with the reason and "Send again". It never arrives twice. Quitting the app loses it.
-- **Notifications** stay quiet about the chat you're looking at. The list under "Notifications" keeps those from channels and threads. Opening one goes to its message, if that part of the chat is loaded.
+- **Notifications** stay quiet about the chat you're looking at. The list under "Notifications" keeps those from channels and threads. Opening one goes to its message.
 - **Saved files** are marked as coming from someone else, as a browser does, so the system can warn before running one.
 - **Addresses:** the server has to use `https`. Only a server on your own computer may use `http`.
 - **Staying signed in:** the sign-in is kept in the system's password store: Keychain, Credential Manager or Secret Service. Your password is never kept. Without such a store the app asks each time.
@@ -33,6 +38,8 @@ open target/Crewhatch.app
 cargo test --release                # the tests
 cargo test --release -- --ignored   # one more, which needs the internet
 ```
+
+The teammates' faces come from the web app. After changing `web/src/looks.tsx`, draw them again with `bun desktop/assets/faces.mjs`.
 
 With `--features drive` and `GPUI_KIT_DRIVER=stdin` a script can click and type in the window. `CREWHATCH_DESKTOP_PROFILE=test` keeps that sign-in apart from your own.
 

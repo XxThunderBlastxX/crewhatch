@@ -57,15 +57,7 @@ impl Team {
                     };
                     this.pictures.insert(id.clone(), picture);
                     // Its row gets the height of the picture.
-                    for chat in this.chats.values() {
-                        let has = |m: &Message| m.files.iter().any(|f| f.id == id);
-                        if let Some(at) = chat.messages().iter().position(has) {
-                            chat.list.update(cx, |l, cx| {
-                                l.remeasure_items(at + 1..at + 2, cx);
-                            });
-                        }
-                    }
-                    cx.notify();
+                    this.remeasure(|m| m.files.iter().any(|f| f.id == id), cx);
                 });
             })
             .detach();

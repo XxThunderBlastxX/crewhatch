@@ -175,6 +175,16 @@ impl Server {
         self.call(Method::GET, path, None).await
     }
 
+    /// Like `get`, with words from a person in the address, made safe for it.
+    pub async fn find<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<T, Refused> {
+        let (_, bytes) = Self::run(self.ask(Method::GET, path).query(query)).await?;
+        serde_json::from_slice(&bytes).map_err(|_| Refused::stranger())
+    }
+
     pub async fn post<T: DeserializeOwned>(&self, path: &str, body: Value) -> Result<T, Refused> {
         self.call(Method::POST, path, Some(body)).await
     }

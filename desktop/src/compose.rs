@@ -4,7 +4,7 @@
 use crate::files;
 use crate::look::{self, *};
 use crate::server::{Refused, Server};
-use crate::types::FileInfo;
+use crate::types::{FileInfo, Role};
 use gpui_kit::assets::IconName as Icons;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{
@@ -33,8 +33,8 @@ pub struct Name {
     /// What follows the @.
     pub label: SharedString,
     pub title: SharedString,
-    /// The colour of an AI teammate. People have none.
-    pub color: Option<String>,
+    /// What an AI teammate does. People have none.
+    pub role: Option<Role>,
 }
 
 enum Upload {
@@ -379,9 +379,9 @@ impl Composer {
             .border_color(rgb(LINE))
             .shadow_lg()
             .children(p.found.iter().enumerate().map(|(i, n)| {
-                let face = match &n.color {
-                    Some(color) => look::bot(&n.label, color, 24.),
-                    None => look::person(&n.label, 24.),
+                let face = match &n.role {
+                    Some(role) => look::bot(Some(role), Mood::Idle, 26.).into_any_element(),
+                    None => look::person(&n.label, 24.).into_any_element(),
                 };
                 div()
                     .id(("tag", i))
@@ -611,7 +611,7 @@ fn mentions(text: &str, labels: &[&str]) -> Vec<(Range<usize>, usize)> {
 }
 
 /// How much of the text the label takes, whether or not letters are large.
-fn starts_with(text: &str, label: &str) -> Option<usize> {
+pub fn starts_with(text: &str, label: &str) -> Option<usize> {
     let mut rest = text.chars();
     for l in label.chars() {
         if !rest.next()?.to_lowercase().eq(l.to_lowercase()) {
@@ -660,7 +660,7 @@ mod tests {
             id: label.into(),
             label: label.to_string().into(),
             title: title.to_string().into(),
-            color: None,
+            role: None,
         };
         let names = [name("CTO", "Technology"), name("Ravi", "")];
         let found = |typed| {

@@ -48,7 +48,7 @@ impl Team {
                 .get(&b.role_id)
                 .map(|r| r.title.clone())
                 .unwrap_or_default(),
-            color: Some(self.color(b).to_string()),
+            role: Some(self.role(b).cloned().unwrap_or_default()),
         });
         let public = c.kind == "channel" && !c.private;
         let people = w
@@ -60,7 +60,7 @@ impl Team {
                 id: m.id.clone(),
                 label: m.name.clone(),
                 title: "".into(),
-                color: None,
+                role: None,
             });
         bots.chain(people).filter(|n| !n.label.is_empty()).collect()
     }

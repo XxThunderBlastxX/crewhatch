@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { call, type Channel } from "../api";
 import { useBusy } from "../live";
 import { Hatchling, Mark } from "../looks";
+import { About } from "../pages/Sign";
 import { Face, Menu } from "../ui";
 import { useOpenChat, useTeam } from "./context";
 import { ActivityLog } from "./ActivityLog";
@@ -107,6 +108,7 @@ export function Sidebar({ current, settings, open, onClose, onOpen }: { current:
           {places.length > 0 && <hr className="mx-2 my-1.5" />}
           <p className="truncate px-3 pb-1 pt-1.5 text-[13px] text-soft">{me.email}</p>
           <button type="button" onClick={() => out.mutate()} className={item}><LogOut size={17} className="text-soft" />Sign out</button>
+          <About className="mt-1 border-t px-3 pb-1 pt-2.5" />
         </Menu>
         <div className="px-3 pt-3">
           <button type="button" onClick={() => setDialog("search")} className="flex w-full items-center gap-2.5 rounded-xl bg-raised px-3 py-2 text-left text-soft hover:bg-nest hover:text-ink"><Glass size={16} /><span className="flex-1">Search or jump to</span><kbd className="font-sans text-[13px] pointer-coarse:hidden">{/Mac/.test(navigator.userAgent) ? "⌘K" : "Ctrl K"}</kbd></button>

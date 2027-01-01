@@ -19,6 +19,7 @@ type Config struct {
 	Secret      string   // encrypts the keys of connected tools and AI providers
 	LocalTools  []string // host:port of tool and model servers allowed inside the private network
 	RunnerDir   string   // holds the runner programs people can download
+	Source      string   // where people get the source code of what runs here, as the AGPL asks
 
 	SMTPHost     string // host:port of the mail server, or empty when there is none
 	SMTPUser     string
@@ -47,6 +48,7 @@ func Load() (*Config, error) {
 		Secret:       env("CREWHATCH_SECRET", ""),
 		LocalTools:   strings.Split(env("CREWHATCH_LOCAL_TOOLS", ""), ","),
 		RunnerDir:    env("CREWHATCH_RUNNERS", "runners"),
+		Source:       env("CREWHATCH_SOURCE", "https://github.com/XxThunderBlastxX/crewhatch"),
 		SMTPHost:     env("CREWHATCH_SMTP_HOST", ""),
 		SMTPUser:     env("CREWHATCH_SMTP_USER", ""),
 		SMTPPassword: env("CREWHATCH_SMTP_PASSWORD", ""),
@@ -60,6 +62,9 @@ func Load() (*Config, error) {
 	}
 	if c.Signup != "open" && c.Signup != "invite" {
 		return nil, fmt.Errorf("CREWHATCH_SIGNUP must be open or invite, not %q", c.Signup)
+	}
+	if !strings.HasPrefix(c.Source, "https://") && !strings.HasPrefix(c.Source, "http://") {
+		return nil, errors.New("CREWHATCH_SOURCE must be the web address of the source code, such as https://github.com/you/crewhatch")
 	}
 	if c.SMTPHost != "" {
 		if _, _, err := net.SplitHostPort(c.SMTPHost); err != nil {

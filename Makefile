@@ -1,9 +1,13 @@
-.PHONY: all web server runner runners test check
+.PHONY: all web licences server runner runners test check
 
-all: web server runner
+all: web licences server runner
 
 web:
 	cd web && bun install --frozen-lockfile && bun run build
+
+# What the server shows at /licences.txt. Needs the built web app.
+licences:
+	go run ./licences
 
 server:
 	CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/crewhatch ./cmd/crewhatch

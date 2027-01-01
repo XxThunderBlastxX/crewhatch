@@ -66,6 +66,7 @@ gpui_kit::assets::icon_assets!(
         FolderOpen,
         Hash,
         Lock,
+        Code,
         LogOut,
         GitBranch,
         Search,

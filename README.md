@@ -164,6 +164,7 @@ When a teammate needs something another one handles, it asks. The Engineer gets 
 | `CREWHATCH_MAIL_FROM` | The address emails come from. Required with a mail server. |
 | `CREWHATCH_GOOGLE_ID`, `CREWHATCH_GOOGLE_SECRET` | Turn on Google sign-in. |
 | `CREWHATCH_PROXIES` | Addresses of your https proxy, so sign-in limits count each person. Default: this machine. |
+| `CREWHATCH_SOURCE` | Where the source code of your copy is, if you changed it. Default: this repository. |
 | `CREWHATCH_RUNNERS` | Folder of runner programs to hand out. Default `runners`. |
 
 ## How it's built
@@ -184,6 +185,7 @@ internal/db            schema and queries. Run `sqlc generate` after changing th
 roles/                 one folder per AI teammate: role.yaml and its skills
 web/src/looks.tsx      the animal each teammate is drawn as, named by `look` in role.yaml
 web/                   the web app
+licences/              collects the licences of everything built in, for /licences.txt
 deploy/                https, backups and the guide for running it on a server
 e2e/                   a pretend model, HR tool, Google and mail server, for testing without accounts
 ```
@@ -198,3 +200,15 @@ The tests make and remove their own databases, so point them at a PostgreSQL whe
 export CREWHATCH_TEST_DATABASE=postgres://user:password@localhost:5432/postgres
 make check test
 ```
+
+## Licence
+
+Copyright (C) 2026 Koustav Mondal. Crewhatch is free software under the [GNU Affero General Public License, version 3](LICENSE), and comes without any warranty.
+
+In short, and without replacing the licence:
+
+- You may run it, change it and share it, also at work and for money.
+- If you pass on a copy, changed or not, pass on its source code under the same licence.
+- If people use your changed version over a network, they must be able to get its source code. Publish your changes and put the address in `CREWHATCH_SOURCE`. The app then links there, on the sign-in page and in the menu under the team's name.
+
+The licences of everything Crewhatch is built with are in the app under **Licences**, at `/licences.txt`, and come with the desktop app.

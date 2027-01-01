@@ -1032,7 +1032,12 @@ impl Team {
                     menu = menu.separator();
                 }
                 let me = me.clone();
-                menu.label(email.clone()).item(
+                menu = menu.label(email.clone()).item(
+                    PopupMenuItem::new("Source code")
+                        .icon(gpui_kit::assets::IconName::Code)
+                        .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY"))),
+                );
+                menu.item(
                     PopupMenuItem::new("Sign out")
                         .icon(gpui_kit::assets::IconName::LogOut)
                         .on_click(move |_, _, cx| {

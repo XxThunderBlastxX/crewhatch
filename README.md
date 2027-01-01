@@ -47,7 +47,7 @@ To try it without an account, run `KEY=demo-key bun e2e/fake-model.mjs`, start t
 
 ## Share it with your team
 
-1. Put the server behind an https address, for example with Caddy, and set `CREWHATCH_URL` to that address.
+1. Put it on a server with an https address. [deploy/README.md](deploy/README.md) goes through it step by step, with Docker, a certificate, daily backups, and moving the data you already have. It also shows how to use your own Caddy or other reverse proxy.
 2. In the app, press **Invite people** and send the link.
 
 Run one copy of the server. Live updates pass through its memory, so a second copy wouldn't see them yet.
@@ -82,7 +82,7 @@ To try both without accounts, run `go run ./e2e/fake-accounts` and start the ser
 - **Search** (Ctrl or Cmd and K) looks through the messages and file names you may see. It doesn't look inside files.
 - **Notifications** list tags, replies in your threads, answers, approvals and ended coding jobs. Pop-ups are off until you turn them on in each browser. They need an https address or localhost, and Crewhatch open in a tab.
 
-Files are kept in PostgreSQL, so one backup covers everything. Leave disk space for them.
+Files are kept in PostgreSQL, so one backup covers them too. Leave disk space for them.
 
 ## Private channels and guests
 
@@ -184,6 +184,7 @@ internal/db            schema and queries. Run `sqlc generate` after changing th
 roles/                 one folder per AI teammate: role.yaml and its skills
 web/src/looks.tsx      the animal each teammate is drawn as, named by `look` in role.yaml
 web/                   the web app
+deploy/                https, backups and the guide for running it on a server
 e2e/                   a pretend model, HR tool, Google and mail server, for testing without accounts
 ```
 

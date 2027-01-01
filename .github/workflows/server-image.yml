@@ -1,0 +1,67 @@
+# Builds the server's Docker image and starts it once.
+#
+# A tag like server-v0.1.0 also publishes it for Intel and ARM servers, as
+# ghcr.io/xxthunderblastxx/crewhatch:0.1.0 and :latest. Who may download it is
+# set on GitHub, on the package's own page.
+name: Server image
+
+on:
+  push:
+    tags: ["server-v*"]
+    branches-ignore: [main]
+    paths: [Dockerfile, .dockerignore, compose.yaml, "deploy/server.yaml", ".github/workflows/server-image.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-image-${{ github.ref }}
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/xxthunderblastxx/crewhatch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the version
+        if: github.ref_type == 'tag'
+        run: |
+          version=${GITHUB_REF_NAME#server-v}
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The tag must look like server-v0.1.0, not $GITHUB_REF_NAME."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build it
+        run: |
+          docker buildx create --use
+          docker buildx build --load -t "$IMAGE:trial" .
+
+      - name: Start it
+        env:
+          COMPOSE_FILE: compose.yaml:deploy/server.yaml
+          CREWHATCH_VERSION: trial
+          CREWHATCH_URL: http://localhost:8080
+          POSTGRES_PASSWORD: only-for-this-trial
+        run: |
+          docker compose up -d --no-build --wait --wait-timeout 90 crewhatch || { docker compose logs; exit 1; }
+          curl -fsS http://localhost:8080/healthz
+          curl -fsS http://localhost:8080/ | grep -qi '<title>'
+
+      - name: Publish it
+        if: github.ref_type == 'tag'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          docker buildx build --platform linux/amd64,linux/arm64 --push -t "$IMAGE:$VERSION" -t "$IMAGE:latest" .

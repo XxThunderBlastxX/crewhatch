@@ -1,0 +1,58 @@
+# What a server needs on top of compose.yaml: https, daily backups and short logs.
+# deploy/setup.sh switches it on through COMPOSE_FILE in .env.
+x-logs: &logs
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+
+services:
+  db:
+    logging: *logs
+  crewhatch:
+    # Downloaded when it is published for you to see, and built here otherwise.
+    image: ghcr.io/xxthunderblastxx/crewhatch:${CREWHATCH_VERSION:-latest}
+    logging: *logs
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      start_period: 30s
+  https:
+    # Left out for people with a reverse proxy of their own.
+    profiles: [https]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [crewhatch]
+    # On the server's own network, so Crewhatch sees each person's real address
+    # (its sign-in limits count by address) and the server's firewall applies.
+    network_mode: host
+    environment:
+      CREWHATCH_URL: ${CREWHATCH_URL:?Set CREWHATCH_URL in .env to your https address}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    logging: *logs
+  backup:
+    image: postgres:16-alpine # the same version as db
+    restart: unless-stopped
+    init: true
+    stop_signal: SIGTERM # the image's own signal would wait for the script's sleep
+    depends_on:
+      db: { condition: service_healthy }
+    # Whoever ran setup.sh owns the backups, so they can copy them elsewhere.
+    user: ${BACKUP_USER:-0:0}
+    entrypoint: ["sh", "/backup.sh"]
+    command: ["daily"]
+    environment:
+      PGHOST: db
+      PGUSER: crewhatch
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_DAYS: ${BACKUP_DAYS:-7}
+    volumes:
+      - ./deploy/backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    healthcheck:
+      test: ["CMD", "sh", "/backup.sh", "recent"]
+      interval: 5m
+      start_period: 10m
+    logging: *logs
+volumes:
+  certificates:

@@ -37,6 +37,9 @@ SELECT * FROM jobs WHERE id = $1;
 -- name: ListJobsForMessages :many
 SELECT * FROM jobs WHERE message_id = ANY(@message_ids::uuid[]);
 
+-- name: ListJobsInChannel :many
+SELECT * FROM jobs WHERE channel_id = $1 ORDER BY created_at DESC LIMIT 10;
+
 -- name: ListQueuedJobs :many
 SELECT * FROM jobs WHERE runner_id = $1 AND status = 'queued' ORDER BY created_at;
 

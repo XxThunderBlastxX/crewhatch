@@ -323,6 +323,7 @@ impl Team {
             "running" => ("Working".into(), LEAF),
             "done" => ("Finished".into(), LEAF),
             "failed" => ("Didn't finish".into(), ALARM),
+            "stopped" if j.started_at.is_none() => ("Not started".into(), SOFT),
             "stopped" => ("Stopped".into(), SOFT),
             _ => (String::new(), SOFT),
         };
@@ -363,8 +364,8 @@ impl Team {
         .child(
             heading(j.task.clone())
                 .id(ElementId::Name(format!("task-{}", j.id).into()))
-                .max_h(px(290.))
-                .overflow_y_scroll(),
+                // Nobody should approve a task they can't see the end of.
+                .when(!proposed, |d| d.max_h(px(290.)).overflow_y_scroll()),
         )
         .when(!j.summary.is_empty(), |d| {
             d.child(div().mt_2().child(text::view(&m.id, &j.summary)))

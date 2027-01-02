@@ -35,16 +35,20 @@ export function JobCard({ job }: { job: Job }) {
   const stop = useMutation({ mutationFn: () => call("POST", `/jobs/${job.id}/stop`) });
   const log = useRef<HTMLOListElement>(null);
   useEffect(() => { if (live) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [events.data, live]);
+  // Nobody should say yes to words they can't see, so a proposed task is never cut.
+  const [whole, setWhole] = useState(false);
+  const long = job.status !== "proposed" && (job.task.length > 400 || job.task.split("\n").length > 6);
   const files = job.diffstat.split("\n").at(-1)?.trim();
   return (
     <article aria-label={`Coding job: ${job.task.split("\n")[0]}`} className="mt-1 max-w-2xl overflow-hidden rounded-2xl border bg-raised">
       <div className="p-4">
         <div className="flex flex-wrap items-center gap-x-2 text-sm">
           {live && <Loader size={15} className="animate-spin text-leaf" />}
-          <b className={job.status === "failed" ? "text-alarm" : job.status === "done" || live ? "text-leaf" : ""}>{job.status === "proposed" && !mine ? `Waiting for ${who}` : words[job.status]}</b>
+          <b className={job.status === "failed" ? "text-alarm" : job.status === "done" || live ? "text-leaf" : ""}>{job.status === "proposed" && !mine ? `Waiting for ${who}` : job.status === "stopped" && !job.started_at ? "Not started" : words[job.status]}</b>
           <span className="text-soft">{choiceText(computer && choice ? choice : job)} in {job.repo}, asked by {mine ? "you" : who}</span>
         </div>
-        <p className="mt-2 line-clamp-6 whitespace-pre-wrap font-medium">{job.task}</p>
+        <p className={`mt-2 whitespace-pre-wrap wrap-anywhere font-medium ${long && !whole ? "line-clamp-6" : ""}`}>{job.task}</p>
+        {long && <button type="button" aria-expanded={whole} onClick={() => setWhole(!whole)} className="link mt-1 text-sm">{whole ? "Show less" : "Show the whole task"}</button>}
         {job.summary && <div className="mt-3"><Text>{job.summary}</Text></div>}
         {job.branch && (
           <p className="mt-3 flex flex-wrap items-center gap-x-2 text-sm">

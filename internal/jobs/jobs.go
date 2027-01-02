@@ -205,16 +205,26 @@ func (s *Service) Approve(ctx context.Context, j db.Job, user uuid.UUID, c *Choi
 // Stop ends a job. If its computer is away, the job is closed here and the
 // runner is told as soon as it is back.
 func (s *Service) Stop(ctx context.Context, j db.Job) error {
-	if j.Status == "running" && j.RunnerID != nil {
+	if j.RunnerID != nil && j.Status != "proposed" {
 		s.mu.Lock()
 		c := s.conns[*j.RunnerID]
 		s.mu.Unlock()
 		if c != nil {
+			// Also for one that waits its turn there, or it would still run.
 			c.push(protocol.Message{Type: protocol.JobStop, JobID: j.ID.String()})
-			return nil
+			if j.Status == "running" {
+				return nil
+			}
 		}
 	}
-	return s.finish(ctx, j.ID, protocol.Message{Status: "stopped", Summary: "Stopped before it finished."}, true)
+	why := "Stopped before it finished."
+	switch j.Status {
+	case "proposed":
+		why = "Declined, so nothing ran."
+	case "queued":
+		why = "Stopped before it started."
+	}
+	return s.finish(ctx, j.ID, protocol.Message{Status: "stopped", Summary: why}, true)
 }
 
 func (s *Service) send(j db.Job) {

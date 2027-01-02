@@ -48,7 +48,7 @@ export type Providers = { providers: Provider[]; provider_id: string | null; mod
 export type JobStatus = "proposed" | "queued" | "running" | "done" | "failed" | "stopped";
 export type Job = {
   id: string; requested_by: string; runner_id: string | null; runner_name: string; agent: string; model: string; effort: string; repo: string; task: string;
-  status: JobStatus; branch: string; summary: string; diffstat: string;
+  status: JobStatus; started_at: string | null; branch: string; summary: string; diffstat: string;
 };
 export type Message = {
   id: string; channel_id: string; seq: number; rev: number; user_id: string | null; bot_id: string | null;

@@ -18,6 +18,10 @@ import (
 
 const jobTime = time.Hour
 
+// aboutCommits keeps an agent from reporting that its work isn't committed,
+// which people and teammates would then believe.
+const aboutCommits = "\n\nNote from Crewhatch: you are already on a new branch of your own. When you finish, the app commits every change you made to it. Don't commit, and don't say in your report whether anything was committed."
+
 // left is written beside a job's files, so work can be saved after a crash.
 type left struct{ Repo, Task string }
 
@@ -117,7 +121,7 @@ func (c *Config) work(ctx context.Context, m protocol.Message, have []Installed,
 	if a.Read == nil {
 		do = runACP
 	}
-	last, problem := do(runCtx, mine.path, a, job{dir: dir, repo: repo, task: m.Task, model: m.Model, effort: m.Effort}, func(kind, text string) { note(kind, short(text)) })
+	last, problem := do(runCtx, mine.path, a, job{dir: dir, repo: repo, task: m.Task + aboutCommits, model: m.Model, effort: m.Effort}, func(kind, text string) { note(kind, short(text)) })
 
 	prefix := ""
 	if problem != "" || ctx.Err() != nil {

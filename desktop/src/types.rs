@@ -140,6 +140,7 @@ pub struct Job {
     /// What it was told to think with. Empty is its own default.
     pub model: String,
     pub effort: String,
+    pub started_at: Option<String>,
     pub branch: String,
     /// What changed, as git says it. The last line is the sum.
     pub diffstat: String,

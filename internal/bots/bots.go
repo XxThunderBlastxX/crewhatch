@@ -319,6 +319,7 @@ func (e *Engine) think(ctx context.Context, r *run, s *scene) (string, error) {
 				return
 			}
 			last = time.Now()
+			text, _ = withoutNews(text)
 			// Not saved and not numbered: each one replaces the one before, and
 			// the finished message replaces them all.
 			e.Chat.Publish(ctx, r.channel.ID, "partial", map[string]any{"id": r.reply.ID, "channel_id": r.channel.ID, "body": text})
@@ -372,7 +373,9 @@ func (e *Engine) think(ctx context.Context, r *run, s *scene) (string, error) {
 		m, err = e.ModelFor(ctx, r.channel.WorkspaceID)
 	}
 	if err == nil {
-		text, err = m.Reply(ctx, req)
+		if text, err = m.Reply(ctx, req); err == nil && r.approvals == 0 {
+			text = e.secondChance(ctx, r, s, m, req, text)
+		}
 		e.closeQuestions(ctx, r)
 	}
 	if errors.Is(err, errEnded) {
@@ -388,6 +391,8 @@ func (e *Engine) think(ctx context.Context, r *run, s *scene) (string, error) {
 		text = approvalNotices
 	case isApprovalNotice(text):
 		text = "I didn't create an approval request in this reply. Check the activity log before retrying."
+	case err == nil:
+		text = r.honest(text, s)
 	}
 	return text, err
 }
@@ -489,13 +494,9 @@ func (e *Engine) fail(ctx context.Context, reply uuid.UUID, said string, cause e
 
 // codingTool lets a bot whose role needs a coding agent propose a job on the
 // requester's own computer. It proposes and never starts one.
-func (e *Engine) codingTool(r *run, computers []db.Runner) *tool {
-	c, bot, user, thread := r.channel, r.bot, r.task.RequestedBy, r.reply.ThreadID
-	needs := false
-	for _, n := range r.role.Needs {
-		needs = needs || n == "coding_agent"
-	}
-	if !needs {
+func (e *Engine) codingTool(run *run, computers []db.Runner) *tool {
+	c, bot, user, thread := run.channel, run.bot, run.task.RequestedBy, run.reply.ThreadID
+	if !slices.Contains(run.role.Needs, "coding_agent") {
 		return nil
 	}
 	used := false
@@ -538,8 +539,8 @@ func (e *Engine) codingTool(r *run, computers []db.Runner) *tool {
 					slog.Error("job not proposed", "error", err)
 					return "The job couldn't be created.", true
 				}
-				used = true
-				return "Proposed. The requester sees the task below your reply, with a Start button. Nothing runs until they press it.", false
+				used, run.proposed = true, true
+				return "Proposed. The requester sees the task below your reply, with a Start button. Nothing runs until they press it. The card then shows the result.", false
 			}
 			return "The requester has no computer with that name.", true
 		},

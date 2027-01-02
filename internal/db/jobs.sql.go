@@ -403,6 +403,49 @@ func (q *Queries) ListJobsForMessages(ctx context.Context, messageIds []uuid.UUI
 	return items, nil
 }
 
+const listJobsInChannel = `-- name: ListJobsInChannel :many
+SELECT id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at, model, effort FROM jobs WHERE channel_id = $1 ORDER BY created_at DESC LIMIT 10
+`
+
+func (q *Queries) ListJobsInChannel(ctx context.Context, channelID uuid.UUID) ([]Job, error) {
+	rows, err := q.db.Query(ctx, listJobsInChannel, channelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Job{}
+	for rows.Next() {
+		var i Job
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ChannelID,
+			&i.MessageID,
+			&i.RequestedBy,
+			&i.RunnerID,
+			&i.Agent,
+			&i.Repo,
+			&i.Task,
+			&i.Status,
+			&i.Branch,
+			&i.Summary,
+			&i.Diffstat,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.Model,
+			&i.Effort,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listQueuedJobs = `-- name: ListQueuedJobs :many
 SELECT id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at, model, effort FROM jobs WHERE runner_id = $1 AND status = 'queued' ORDER BY created_at
 `

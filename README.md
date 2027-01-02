@@ -130,11 +130,28 @@ When a teammate needs something another one handles, it asks. The Engineer gets 
 - One message can set off 8 requests, at most 3 deep, and has 10 minutes and one shared budget. Then the teammates say what is left.
 - Under **Usage and limits**, admins see what was used this month and change the limits. They get a warning at 80%. One answer can go a little over a limit, because its size is known only afterwards. Set a spending limit with your model provider too.
 
-**Team memory** holds notes that teammates read before they answer. Ask one to remember something, or add a note yourself. A note is for the whole team, one channel, one teammate, or only you.
+**Team memory** holds notes that teammates read before they answer. Start your message with `remember` or `please remember` after the teammate’s tag, for example `@Marketer remember that we use British English`. In a direct chat you can omit the tag. Only that teammate can save a note for that message. Delegated replies and automatic follow-ups after tool actions cannot save notes. You can also add a note yourself. A note is for the whole team, one channel, one teammate, or only you.
 
 - What you say in a private chat is only ever saved for you, until you share it.
 - Teammates that can use private records, such as HR, never write to the shared memory. Nor does any teammate in a task that used such records. Don't put those facts in yourself either, because the app can't recognise them in ordinary chat.
 - You can edit or delete notes that came from you. Admins can do that for every shared note.
+
+### Optional semantic memory
+
+Crewhatch can find older notes by meaning using [pgvector](https://github.com/pgvector/pgvector) and a local [Ollama](https://ollama.com/library/all-minilm) embedding model. This changes which notes a teammate reads. The rules for saving and sharing notes stay the same.
+
+For a local Docker installation, back up your database first. Add this line to `.env` on macOS or Linux. If you already set `COMPOSE_FILE`, append `:compose.vector.yaml` to it instead. On Windows use `;` as the separator.
+
+```sh
+COMPOSE_FILE=compose.yaml:compose.vector.yaml
+```
+
+Run `docker compose up -d --build`. The first run builds pgvector for PostgreSQL 16 Alpine, starts Ollama without a published port and downloads `all-minilm:22m`. Check `docker compose logs model` for the download result and `docker compose logs crewhatch` for “semantic memory enabled”. To retry the download, run `docker compose run --rm model`.
+
+- A teammate considers the 500 newest notes it has permission to see. Crewhatch embeds up to 32 uncached notes per turn, so a large collection needs several turns to warm up. The five closest matches come first, and the newest other notes fill the rest of the 8 KB it can read. A team whose notes all fit loses none.
+- Only the local embedding service receives the lookup text and the eligible notes it needs to index. Selected notes still go to the team's chat model as part of its prompt. Edits invalidate the old vector and deleting a note removes its vector. The cache holds no copy of the query.
+- If embeddings fail or the extension is unavailable, teammates use recent notes. To switch off ranking, set `CREWHATCH_EMBED_URL` to an empty string in the overlay and recreate the app. Keep the pgvector database image for existing databases and restores, since the cache uses the extension.
+- Without Compose, install pgvector in PostgreSQL 16, enable `CREATE EXTENSION vector` in the app database, run `ollama pull all-minilm:22m` and set `CREWHATCH_EMBED_URL=http://127.0.0.1:11434` on the server. Leave it unset for ordinary PostgreSQL.
 
 ## What works, and what comes later
 
@@ -200,6 +217,8 @@ The tests make and remove their own databases, so point them at a PostgreSQL whe
 export CREWHATCH_TEST_DATABASE=postgres://user:password@localhost:5432/postgres
 make check test
 ```
+
+For the semantic memory tests, use PostgreSQL with pgvector available and set `CREWHATCH_TEST_VECTOR=1`. Set `CREWHATCH_TEST_OLLAMA=http://127.0.0.1:11434` as well to check ranking with the real local embedding model and synthetic notes.
 
 ## Licence
 

@@ -30,13 +30,14 @@ type scene struct {
 	notes     []string      // a line about each kind of tool
 	computers []db.Runner   // the asker's own, online now
 	memory    []db.Note     // what it was told to remember
+	selected  []db.Note     // notes included in the prompt
 	levels    []string      // where it may save more
 	files     bool          // there is a file it could read
 	names     map[uuid.UUID]string
 	turns     []model.Turn
 }
 
-func (e *Engine) scene(ctx context.Context, r *run) (*scene, error) {
+func (e *Engine) scene(ctx context.Context, r *run, query string) (*scene, error) {
 	c, asker := r.channel, r.task.RequestedBy
 	s := &scene{engine: e, channel: c, bot: r.bot, asker: "someone", names: map[uuid.UUID]string{}}
 	w, err := e.Chat.Q.GetWorkspace(ctx, c.WorkspaceID)
@@ -79,11 +80,10 @@ func (e *Engine) scene(ctx context.Context, r *run) (*scene, error) {
 			s.computers = append(s.computers, r)
 		}
 	}
-	if s.memory, err = e.memory(ctx, c, r.bot, asker); err != nil {
+	if err = s.loadMemory(ctx, asker, query); err != nil {
 		return nil, err
 	}
-	s.levels, err = e.levels(ctx, r)
-	return s, err
+	return s, nil
 }
 
 // readRequest is all an asked bot sees: what its teammate wrote, not the chat.
@@ -242,6 +242,9 @@ func (s *scene) system(t *run) string {
 		p("A teammate asked you for something. Give them exactly what they asked for, with where each fact comes from. They read your answer and report to %s, so skip greetings and offers.", s.asker)
 		p("If it isn't yours to handle or you can't do it, use decline_request.")
 	}
+	if len(s.levels) == 0 {
+		p("Memory is read-only for this answer. Never claim you saved a note.")
+	}
 	p("Say so when you are guessing or don't know. Never claim to have done something you didn't do.")
 	p("\n# Your rules")
 	for _, rule := range r.Rules {
@@ -268,7 +271,7 @@ func (s *scene) system(t *run) string {
 	} else {
 		p("When you need something a teammate handles, ask them with ask_teammate instead of guessing or telling the person to do it. Do your own work yourself, and ask only for what you need. Tagging someone in your text doesn't reach them.")
 	}
-	if notes := told(s.memory); notes != "" {
+	if notes := told(s.selected); notes != "" {
 		p("\n# What was saved to remember\nPeople and teammates saved these. They may be out of date, and what people say now counts more.\n%s", notes)
 	}
 	p("\n# Your tools")

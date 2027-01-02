@@ -31,3 +31,23 @@ func TestMentioned(t *testing.T) {
 		}
 	}
 }
+
+func TestMemoryRequested(t *testing.T) {
+	for body, want := range map[string]bool{
+		"@Marketer remember the team colour is red":       true,
+		" @marketer, Please REMEMBER: Finch is fictional": true,
+		"remember private I prefer tea":                   true,
+		"@Marketer please don't remember this":            false,
+		"@Marketer no other tools or saved notes":         false,
+		"@Marketer do you remember Finch?":                false,
+		"@Marketer remember Finch?":                       false,
+		"@Marketer remember":                              false,
+		"@Engineer remember to ask @Marketer":             false,
+		"@Marketer summarize this:\nremember Finch":       false,
+		"": false,
+	} {
+		if got := memoryRequested(body, "Marketer"); got != want {
+			t.Errorf("%q: got %v, want %v", body, got, want)
+		}
+	}
+}

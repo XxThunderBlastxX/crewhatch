@@ -52,11 +52,27 @@ func (e *Engine) levels(ctx context.Context, r *run) ([]string, error) {
 	return []string{"team", "channel", "role"}, nil
 }
 
+// Accept a leading instruction only. Mentioning memory in a question,
+// quoting an earlier message or reading a tool result cannot grant access.
+func memoryRequested(body, handle string) bool {
+	if strings.HasSuffix(strings.TrimSpace(body), "?") {
+		return false
+	}
+	words := strings.Fields(strings.ToLower(body))
+	if len(words) > 0 && strings.TrimRight(words[0], ",:") == "@"+strings.ToLower(handle) {
+		words = words[1:]
+	}
+	if len(words) > 0 && words[0] == "please" {
+		words = words[1:]
+	}
+	return len(words) >= 2 && strings.TrimSuffix(words[0], ":") == "remember"
+}
+
 func (e *Engine) rememberTool(r *run, s *scene) *tool {
 	if len(s.levels) == 0 {
 		return nil
 	}
-	about := "Save a short fact for later: a decision, a preference or how the team works. Use it when someone asks you to remember something, or when a decision will clearly matter again. Never save passwords, keys, or anyone's pay, health, contracts or other HR, finance or legal facts."
+	about := "Save a short fact for later: a decision, a preference or how the team works. Save only the fact the person explicitly asked you to remember in their latest message. If they ask for recall, prohibit saving or their intent is unclear, do not save anything. Never save passwords, keys, or anyone's pay, health, contracts or other HR, finance or legal facts."
 	if r.channel.Kind == "dm" {
 		about += " This is a private chat, so only this person gets it back, and only in their private chats."
 	} else if len(s.levels) == 1 {
@@ -127,7 +143,7 @@ func (e *Engine) rememberTool(r *run, s *scene) *tool {
 	}
 }
 
-// told is the part of the instructions with the notes, newest first.
+// told is the part of the instructions with the selected notes, in retrieval order.
 func told(notes []db.Note) string {
 	var b strings.Builder
 	for _, n := range notes {
@@ -153,12 +169,31 @@ func (e *Engine) guest(ctx context.Context, workspace, user uuid.UUID) (bool, er
 	return m.Role == tools.Guest, err
 }
 
-func (e *Engine) memory(ctx context.Context, c *db.Channel, bot *db.Bot, user uuid.UUID) ([]db.Note, error) {
-	guest, err := e.guest(ctx, c.WorkspaceID, user)
-	if err != nil {
-		return nil, err
+// loadMemory keeps the full authorized window for duplicate checks. Only the
+// selected subset goes into the prompt.
+func (s *scene) loadMemory(ctx context.Context, user uuid.UUID, query string) error {
+	e := s.engine
+	semantic := e.semantic != nil && strings.TrimSpace(query) != ""
+	limit := int32(100)
+	if semantic {
+		limit = 500
 	}
-	return e.Chat.Q.ListNotesForTurn(ctx, db.ListNotesForTurnParams{
-		WorkspaceID: c.WorkspaceID, ChannelID: &c.ID, BotID: &bot.ID, UserID: user, InPrivate: c.Kind == "dm", ForGuest: guest,
+	notes, err := e.Chat.Q.ListNotesForTurn(ctx, db.ListNotesForTurnParams{
+		MaxNotes: limit, WorkspaceID: s.channel.WorkspaceID, ChannelID: &s.channel.ID,
+		BotID: &s.bot.ID, UserID: user, InPrivate: s.channel.Kind == "dm", ForGuest: s.guest,
 	})
+	if err != nil {
+		return err
+	}
+	s.memory = notes
+	s.selected = notes[:min(len(notes), 100)]
+	if semantic && len(notes) > 0 {
+		ranked, err := e.semantic.rank(ctx, query, notes)
+		if err == nil {
+			s.selected = ranked
+		} else if ctx.Err() == nil {
+			slog.Warn("semantic memory unavailable, using recent notes", "error", err)
+		}
+	}
+	return ctx.Err()
 }

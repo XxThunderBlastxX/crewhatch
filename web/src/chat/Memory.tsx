@@ -26,7 +26,7 @@ export function Memory({ onClose }: { onClose: () => void }) {
   const own = list.filter((n) => n.level === "private");
   return (
     <Dialog title="Team memory" onClose={onClose} wide>
-      <p className="text-soft">AI teammates read these notes before they answer. They add one when you ask them to remember something. Keep HR, finance and legal facts out.</p>
+      <p className="text-soft">AI teammates read these notes before they answer. To save a note, start with “remember” after the teammate’s tag, or at the start of a direct message. Teammates they ask for help cannot save notes. Keep HR, finance and legal facts out.</p>
       <form className="mt-4 space-y-2" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
         <label htmlFor="note" className="block font-medium">Add a note</label>
         <textarea id="note" className="field" rows={2} maxLength={most} required value={text} onChange={(e) => setText(e.target.value)} placeholder="We write in British English" />

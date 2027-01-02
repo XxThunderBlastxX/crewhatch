@@ -1,0 +1,29 @@
+# Optional local semantic memory. No embedding port is published to the host.
+services:
+  db:
+    image: crewhatch-postgres-vector:16
+    build: ./deploy/vector
+  embeddings:
+    image: ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5
+    restart: unless-stopped
+    volumes: [models:/root/.ollama]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  model:
+    image: ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5
+    environment:
+      OLLAMA_HOST: http://embeddings:11434
+    depends_on:
+      embeddings: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["ollama show all-minilm:22m >/dev/null 2>&1 || ollama pull all-minilm:22m"]
+  crewhatch:
+    environment:
+      CREWHATCH_EMBED_URL: http://embeddings:11434
+volumes:
+  models:
+    name: ${COMPOSE_PROJECT_NAME}-embed-models
+    external: ${CREWHATCH_MODELS_EXTERNAL:-false}

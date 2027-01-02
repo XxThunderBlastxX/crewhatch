@@ -708,7 +708,7 @@ func (q *Queries) ListNotesForMessages(ctx context.Context, messageIds []uuid.UU
 const listNotesForTurn = `-- name: ListNotesForTurn :many
 SELECT id, workspace_id, level, channel_id, bot_id, user_id, text, written_by, source_id, created_at, updated_at FROM notes WHERE workspace_id = $1 AND ((level = 'channel' AND channel_id = $2)
     OR (NOT $3::boolean AND (level = 'team' OR (level = 'bot' AND bot_id = $4))) OR (level = 'private' AND user_id = $5 AND $6::boolean))
-ORDER BY updated_at DESC LIMIT 100
+ORDER BY updated_at DESC, id LIMIT $7
 `
 
 type ListNotesForTurnParams struct {
@@ -718,6 +718,7 @@ type ListNotesForTurnParams struct {
 	BotID       *uuid.UUID `json:"bot_id"`
 	UserID      uuid.UUID  `json:"user_id"`
 	InPrivate   bool       `json:"in_private"`
+	MaxNotes    int32      `json:"max_notes"`
 }
 
 // Private notes come along only in that person's private chats. A guest gets
@@ -730,6 +731,7 @@ func (q *Queries) ListNotesForTurn(ctx context.Context, arg ListNotesForTurnPara
 		arg.BotID,
 		arg.UserID,
 		arg.InPrivate,
+		arg.MaxNotes,
 	)
 	if err != nil {
 		return nil, err

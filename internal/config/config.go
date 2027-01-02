@@ -18,6 +18,7 @@ type Config struct {
 	Proxies     []string // addresses whose word on who is asking is trusted
 	Secret      string   // encrypts the keys of connected tools and AI providers
 	LocalTools  []string // host:port of tool and model servers allowed inside the private network
+	EmbedURL    string   // optional local Ollama server for semantic memory
 	RunnerDir   string   // holds the runner programs people can download
 	Source      string   // where people get the source code of what runs here, as the AGPL asks
 
@@ -47,6 +48,7 @@ func Load() (*Config, error) {
 		Proxies:      strings.Split(env("CREWHATCH_PROXIES", "127.0.0.1,::1"), ","),
 		Secret:       env("CREWHATCH_SECRET", ""),
 		LocalTools:   strings.Split(env("CREWHATCH_LOCAL_TOOLS", ""), ","),
+		EmbedURL:     strings.TrimRight(env("CREWHATCH_EMBED_URL", ""), "/"),
 		RunnerDir:    env("CREWHATCH_RUNNERS", "runners"),
 		Source:       env("CREWHATCH_SOURCE", "https://github.com/XxThunderBlastxX/crewhatch"),
 		SMTPHost:     env("CREWHATCH_SMTP_HOST", ""),
@@ -56,6 +58,13 @@ func Load() (*Config, error) {
 		GoogleID:     env("CREWHATCH_GOOGLE_ID", ""),
 		GoogleSecret: env("CREWHATCH_GOOGLE_SECRET", ""),
 		GoogleIssuer: env("CREWHATCH_GOOGLE_ISSUER", "https://accounts.google.com"),
+	}
+	// Embeddings can include private notes. Only the bundled service or a
+	// loopback Ollama instance may receive them.
+	switch c.EmbedURL {
+	case "", "http://embeddings:11434", "http://localhost:11434", "http://127.0.0.1:11434", "http://[::1]:11434":
+	default:
+		return nil, errors.New("CREWHATCH_EMBED_URL must point to local Ollama on port 11434 or the Compose embeddings service")
 	}
 	if c.DatabaseURL == "" {
 		return nil, errors.New("DATABASE_URL is not set")

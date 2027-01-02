@@ -471,7 +471,7 @@ func (e *Engine) handle(ctx context.Context, r *run, to *db.Bot, q *db.BotReques
 	turn, done := e.track(turn, r.task.ID, q.MessageID)
 	defer done()
 	text, err := func() (string, error) {
-		s, err := e.scene(turn, sub)
+		s, err := e.scene(turn, sub, q.Goal+" "+q.Context+" "+q.Reply)
 		if err != nil {
 			return "", err
 		}

@@ -51,6 +51,9 @@ func New(ctx context.Context, cfg *config.Config, roleFiles, web fs.FS, m model.
 		modelFor = func(context.Context, uuid.UUID) (model.Model, error) { return m, nil }
 	}
 	e, err := bots.New(c, j, t, cat, modelFor)
+	if err == nil && cfg.EmbedURL != "" {
+		e.EnableSemanticMemory(ctx, cfg.EmbedURL)
+	}
 	if err == nil {
 		err = t.CloseInterrupted(ctx)
 	}

@@ -109,7 +109,7 @@ SELECT * FROM notes n WHERE n.workspace_id = @workspace_id AND (n.level IN ('tea
 -- only what was noted for the channel they are in.
 SELECT * FROM notes WHERE workspace_id = @workspace_id AND ((level = 'channel' AND channel_id = @channel_id)
     OR (NOT @for_guest::boolean AND (level = 'team' OR (level = 'bot' AND bot_id = @bot_id))) OR (level = 'private' AND user_id = @user_id AND @in_private::boolean))
-ORDER BY updated_at DESC LIMIT 100;
+ORDER BY updated_at DESC, id LIMIT @max_notes;
 
 -- name: GetNote :one
 SELECT * FROM notes WHERE id = $1 AND workspace_id = $2;

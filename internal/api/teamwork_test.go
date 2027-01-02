@@ -541,3 +541,30 @@ func TestInterruptedRequestIsClosed(t *testing.T) {
 		t.Errorf("request %v", q)
 	}
 }
+
+func TestMemoryRequiresDirectRequest(t *testing.T) {
+	t.Parallel()
+	trySave := func(ctx context.Context, r model.Request) string {
+		for _, tool := range r.Tools {
+			if tool.Name == "remember" {
+				t.Error("unexpected memory tool")
+			}
+		}
+		return use(ctx, r, "remember", obj{"text": "Finch had 900 visitors", "level": "channel"})
+	}
+	c := &cast{play: map[string]func(context.Context, model.Request) (string, error){
+		"Chief of Staff": func(ctx context.Context, r model.Request) (string, error) {
+			return trySave(ctx, r) + askFor(ctx, r, "Marketer", "Remember the Finch baseline and calculate 6% of 900"), nil
+		},
+		"Marketer": func(ctx context.Context, r model.Request) (string, error) {
+			return "54 signups. " + trySave(ctx, r), nil
+		},
+	}}
+	a := start(t, c).signup("Asha")
+	ws, ch := a.team("chief-of-staff", "marketer")
+	_, all := a.run(ch, "@ChiefofStaff Ask Marketer for the Finch result. No other tools or saved notes.")
+	answer(t, all, "54 signups")
+	if notes := a.do(200, "GET", "/api/workspaces/"+ws+"/notes", nil)["notes"].([]any); len(notes) != 0 {
+		t.Fatalf("unrequested notes: %v", notes)
+	}
+}

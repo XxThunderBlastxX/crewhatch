@@ -37,6 +37,7 @@ type Engine struct {
 	Catalog *roles.Catalog
 	// ModelFor finds the model a team's bots think with.
 	ModelFor func(ctx context.Context, workspace uuid.UUID) (model.Model, error)
+	semantic *semanticMemory
 	queue    *river.Client[pgx.Tx]
 
 	mu   sync.Mutex
@@ -243,9 +244,16 @@ func (e *Engine) answer(ctx context.Context, a ReplyArgs) error {
 		if r.meter, err = e.Meter(ctx, channel.WorkspaceID); err != nil {
 			return "", err
 		}
-		s, err := e.scene(ctx, r)
+		s, err := e.scene(ctx, r, to.Body)
 		if err != nil {
 			return "", err
+		}
+		// Only the person starting this turn can grant a memory write.
+		// Delegation and tool continuations never inherit that permission.
+		if to.UserID != nil && *to.UserID == task.RequestedBy && memoryRequested(to.Body, bot.Handle) {
+			if s.levels, err = e.levels(ctx, r); err != nil {
+				return "", err
+			}
 		}
 		if err := s.readChannel(ctx, &reply, &to); err != nil {
 			return "", err
@@ -346,6 +354,8 @@ func (e *Engine) think(ctx context.Context, r *run, s *scene) (string, error) {
 	req.CallTool = func(ctx context.Context, name string, in json.RawMessage) (string, bool) {
 		f := calls[name]
 		switch {
+		case f == nil && name == "remember":
+			return "Not saved. Memory is read-only for this turn.", true
 		case f == nil:
 			return "There is no tool with that name.", true
 		case ctx.Err() != nil:

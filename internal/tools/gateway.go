@@ -24,11 +24,12 @@ import (
 )
 
 const (
-	maxInput   = 32 << 10 // bytes in one request to a tool
-	maxForBot  = 40 << 10 // bytes of an answer the model reads
-	maxForCard = 4 << 10  // bytes of an answer kept with a card
-	maxCards   = 10       // changes in one reply
-	maxOn      = 40       // actions switched on when a tool is connected
+	maxInput    = 32 << 10 // bytes in one request to a tool
+	maxForBot   = 40 << 10 // bytes of an answer the model reads
+	maxForCard  = 4 << 10  // bytes of an answer kept with a card
+	maxCards    = 10       // changes in one reply
+	maxFailures = 2        // of one connected tool for one question, before it is left alone
+	maxOn       = 40       // actions switched on when a tool is connected
 )
 
 // What an admin lets a bot do with one action.
@@ -131,7 +132,8 @@ func (o *Offer) asks() bool { return o.Rule != Allow }
 
 // Turn is who is asking which bot, and where.
 type Turn struct {
-	OnApprovalRequested func() // called only after a waiting card has been committed
+	Failures            map[uuid.UUID]int // how often each connected tool failed, shared by everyone working on one question
+	OnApprovalRequested func()            // called only after a waiting card has been committed
 	Channel             *db.Channel
 	Bot                 *db.Bot
 	User                uuid.UUID
@@ -310,6 +312,10 @@ func (s *Service) use(ctx context.Context, t Turn, o Offer, input json.RawMessag
 	if err != nil {
 		return "", true, err
 	}
+	// Every try can take a while, and people only see that the bot is working.
+	if now.Conn != nil && t.Failures[now.Conn.ID] >= maxFailures {
+		return "", true, mistake("%s isn't working right now. It failed %d times for this question, so it wasn't tried again. Don't use it again in this reply. Tell the person it is down.", now.Conn.Name, maxFailures)
+	}
 	title := now.Title
 	if now.Conn == nil && now.Changes {
 		if title, err = s.preview(ctx, t.Channel.WorkspaceID, now, input); err != nil {
@@ -326,7 +332,7 @@ func (s *Service) use(ctx context.Context, t Turn, o Offer, input json.RawMessag
 		if err != nil {
 			return "", true, err
 		}
-		return s.run(ctx, c, now)
+		return s.run(ctx, c, now, t.Failures)
 	}
 
 	n, err := s.Chat.Q.CountChangesInReply(ctx, t.Reply)
@@ -358,7 +364,7 @@ func (s *Service) use(ctx context.Context, t Turn, o Offer, input json.RawMessag
 		s.Chat.Notify(ctx, &card.Message, chat.Approval, t.User)
 		return "Not done yet. The person sees this below your reply, with a button to approve it. Don't call it again and don't say it is done. You get to carry on after they approve.", false, nil
 	}
-	return s.run(ctx, c, now)
+	return s.run(ctx, c, now, t.Failures)
 }
 
 func connID(c *db.Connection) *uuid.UUID {
@@ -388,8 +394,8 @@ func (s *Service) find(ctx context.Context, t Turn, category, name, option strin
 }
 
 // run does the work and writes down how it went. The call must be 'running'.
-func (s *Service) run(ctx context.Context, c db.ToolCall, o *Offer) (string, bool, error) {
-	text, failed, err := s.do(ctx, c, o)
+func (s *Service) run(ctx context.Context, c db.ToolCall, o *Offer, failures map[uuid.UUID]int) (string, bool, error) {
+	text, failed, err := s.do(ctx, c, o, failures)
 	var m *Mistake
 	if errors.As(err, &m) {
 		text, failed, err = m.Message, true, nil
@@ -429,7 +435,7 @@ func (s *Service) card(ctx context.Context, c db.ToolCall, status string) {
 	}
 }
 
-func (s *Service) do(ctx context.Context, c db.ToolCall, o *Offer) (string, bool, error) {
+func (s *Service) do(ctx context.Context, c db.ToolCall, o *Offer, failures map[uuid.UUID]int) (string, bool, error) {
 	if o.Conn == nil {
 		text, err := s.excel(ctx, c.WorkspaceID, c.Category, c.Tool, c.Input)
 		return text, err != nil, err
@@ -451,6 +457,9 @@ func (s *Service) do(ctx context.Context, c db.ToolCall, o *Offer) (string, bool
 	if broken != nil {
 		problem = broken.Error()
 		text = o.Conn.Name + " didn't work. " + problem
+		if failures != nil {
+			failures[o.Conn.ID]++
+		}
 		if c.Changes {
 			text += " It may still have happened, so check there before trying again."
 		}
@@ -618,7 +627,7 @@ func (s *Service) RunApproved(ctx context.Context, id uuid.UUID) error {
 	}
 	if err != nil {
 		s.giveUp(ctx, c, "Not done. "+forPeople(err))
-	} else if _, _, err = s.run(ctx, c, o); err != nil {
+	} else if _, _, err = s.run(ctx, c, o, nil); err != nil {
 		return err
 	}
 	s.Settled(context.WithoutCancel(ctx), c.ReplyID)

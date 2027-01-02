@@ -183,6 +183,9 @@ func TestRemoteTools(t *testing.T) {
 		t.Errorf("reached the server's own machine: %v", err)
 	}
 	d = newDialer([]string{host})
+	if _, err := d.list(ctx, target{url: url}); err == nil || !strings.Contains(err.Error(), "no key was given") || strings.Contains(err.Error(), "refused the key") {
+		t.Errorf("without a key: %v", err)
+	}
 	if _, err := d.list(ctx, target{url: url, key: "bad"}); err == nil || !strings.Contains(err.Error(), "refused the key") {
 		t.Errorf("bad key: %v", err)
 	}

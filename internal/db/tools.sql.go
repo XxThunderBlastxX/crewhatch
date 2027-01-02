@@ -620,6 +620,83 @@ func (q *Queries) ListInterruptedToolCalls(ctx context.Context) ([]ToolCall, err
 	return items, nil
 }
 
+const listLookupsForMessages = `-- name: ListLookupsForMessages :many
+SELECT reply_id, source, count(*) FILTER (WHERE status = 'done') AS done, count(*) FILTER (WHERE status = 'failed') AS failed
+FROM tool_calls WHERE reply_id = ANY($1::uuid[]) AND message_id IS NULL AND status IN ('done', 'failed')
+GROUP BY reply_id, source ORDER BY min(created_at)
+`
+
+type ListLookupsForMessagesRow struct {
+	ReplyID uuid.UUID `json:"reply_id"`
+	Source  string    `json:"source"`
+	Done    int64     `json:"done"`
+	Failed  int64     `json:"failed"`
+}
+
+// What a bot read with its tools while it wrote a message. Changes have a card.
+func (q *Queries) ListLookupsForMessages(ctx context.Context, messageIds []uuid.UUID) ([]ListLookupsForMessagesRow, error) {
+	rows, err := q.db.Query(ctx, listLookupsForMessages, messageIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLookupsForMessagesRow{}
+	for rows.Next() {
+		var i ListLookupsForMessagesRow
+		if err := rows.Scan(
+			&i.ReplyID,
+			&i.Source,
+			&i.Done,
+			&i.Failed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMessagesWithoutTools = `-- name: ListMessagesWithoutTools :many
+WITH RECURSIVE asked AS (
+    SELECT r.reply_id AS root, o.reply_id AS reply, false AS reused
+    FROM task_replies r JOIN messages m ON m.id = r.reply_id
+    JOIN task_replies o ON o.task_id = r.task_id JOIN messages n ON n.id = o.reply_id AND n.bot_id = m.bot_id
+    WHERE r.reply_id = ANY($1::uuid[])
+    UNION
+    SELECT q.message_id, q.message_id, q.reused FROM bot_requests q WHERE q.message_id = ANY($1::uuid[])
+    UNION
+    SELECT a.root, q.message_id, q.reused FROM asked a JOIN bot_requests q ON q.from_reply = a.reply
+)
+SELECT a.root::uuid AS id FROM asked a LEFT JOIN tool_calls t ON t.reply_id = a.reply AND t.status = 'done'
+GROUP BY a.root HAVING count(t.id) = 0 AND NOT bool_or(a.reused)
+`
+
+// Which of these messages no tool stands behind: not in that message, not
+// earlier in the same bot's work on the task, and not at a teammate it asked.
+// An answer reused from a few minutes ago counts as having one.
+func (q *Queries) ListMessagesWithoutTools(ctx context.Context, messageIds []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listMessagesWithoutTools, messageIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listToolCallsForMessages = `-- name: ListToolCallsForMessages :many
 SELECT id, workspace_id, channel_id, reply_id, message_id, bot_id, requested_by, category, option_id, connection_id, source, tool, title, input, changes, status, result, decided_by, resumed, created_at, finished_at FROM tool_calls WHERE message_id = ANY($1::uuid[])
 `

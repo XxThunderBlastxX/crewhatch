@@ -238,7 +238,7 @@ func (e *Engine) answer(ctx context.Context, a ReplyArgs) error {
 	ctx, done := e.track(ctx, task.ID, reply.ID)
 	defer done()
 
-	r := &run{task: task, channel: &channel, bot: &bot, role: role, reply: &reply}
+	r := &run{task: task, channel: &channel, bot: &bot, role: role, reply: &reply, failures: map[uuid.UUID]int{}}
 	text, err := func() (string, error) {
 		var err error
 		if r.meter, err = e.Meter(ctx, channel.WorkspaceID); err != nil {

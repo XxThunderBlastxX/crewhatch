@@ -85,3 +85,26 @@ FROM tool_calls t JOIN bots b ON b.id = t.bot_id JOIN users u ON u.id = t.reques
 JOIN channels c ON c.id = t.channel_id LEFT JOIN users d ON d.id = t.decided_by
 WHERE t.workspace_id = @workspace_id AND t.created_at < @before
 ORDER BY t.created_at DESC LIMIT @max_rows;
+
+-- name: ListLookupsForMessages :many
+-- What a bot read with its tools while it wrote a message. Changes have a card.
+SELECT reply_id, source, count(*) FILTER (WHERE status = 'done') AS done, count(*) FILTER (WHERE status = 'failed') AS failed
+FROM tool_calls WHERE reply_id = ANY(@message_ids::uuid[]) AND message_id IS NULL AND status IN ('done', 'failed')
+GROUP BY reply_id, source ORDER BY min(created_at);
+
+-- name: ListMessagesWithoutTools :many
+-- Which of these messages no tool stands behind: not in that message, not
+-- earlier in the same bot's work on the task, and not at a teammate it asked.
+-- An answer reused from a few minutes ago counts as having one.
+WITH RECURSIVE asked AS (
+    SELECT r.reply_id AS root, o.reply_id AS reply, false AS reused
+    FROM task_replies r JOIN messages m ON m.id = r.reply_id
+    JOIN task_replies o ON o.task_id = r.task_id JOIN messages n ON n.id = o.reply_id AND n.bot_id = m.bot_id
+    WHERE r.reply_id = ANY(@message_ids::uuid[])
+    UNION
+    SELECT q.message_id, q.message_id, q.reused FROM bot_requests q WHERE q.message_id = ANY(@message_ids::uuid[])
+    UNION
+    SELECT a.root, q.message_id, q.reused FROM asked a JOIN bot_requests q ON q.from_reply = a.reply
+)
+SELECT a.root::uuid AS id FROM asked a LEFT JOIN tool_calls t ON t.reply_id = a.reply AND t.status = 'done'
+GROUP BY a.root HAVING count(t.id) = 0 AND NOT bool_or(a.reused);

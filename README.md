@@ -118,6 +118,8 @@ What a teammate may do is decided for each action: it goes ahead, asks first, or
 - **Tool activity** in the sidebar shows admins every use. For other people's private chats it only says which tool was used.
 - Tool servers inside a private network are refused unless you list them in `CREWHATCH_LOCAL_TOOLS`.
 
+Under each answer you see which tools it really came from. If an answer gives a link and no tool was used for it, Crewhatch says so, because a model can make up a source. A connected tool that fails twice for one question isn't tried again for it.
+
 To try connecting a tool without an account, run `go run ./e2e/fake-hr`, start the server with `CREWHATCH_LOCAL_TOOLS=127.0.0.1:4020`, and connect `http://127.0.0.1:4020/mcp` with the key `demo-key`.
 
 ## Teammates that ask each other

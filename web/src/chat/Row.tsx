@@ -7,7 +7,7 @@ import { Button, Face, Problem } from "../ui";
 import { ActionCard } from "./ActionCard";
 import { Files } from "./Files";
 import { JobCard } from "./JobCard";
-import { RequestCard, Saved, TaskLine } from "./RequestCard";
+import { RequestCard, Saved, Sources, TaskLine } from "./RequestCard";
 import { Text } from "./Text";
 import { useTeam } from "./context";
 
@@ -37,6 +37,7 @@ export function Row({ m, before, onThread }: { m: Message; before?: Message; onT
           )}
           {m.job ? <JobCard job={m.job} /> : m.action ? <ActionCard action={m.action} /> : m.request ? <RequestCard m={m} request={m.request} /> : <Body m={m} />}
           {m.files && <Files files={m.files} />}
+          {!m.request && <Sources m={m} />}
           {m.task && <TaskLine task={m.task} />}
           {m.notes && <Saved notes={m.notes} />}
           {onThread && m.thread && (

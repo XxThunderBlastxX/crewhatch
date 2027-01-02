@@ -59,25 +59,60 @@ func (m *Mistake) Error() string { return m.Message }
 
 func mistake(format string, a ...any) error { return &Mistake{fmt.Sprintf(format, a...)} }
 
+// Choice is the coding agent for a job and what it thinks with. An empty model
+// or effort is the agent's own default.
+type Choice struct {
+	Agent  string `json:"agent"`
+	Model  string `json:"model"`
+	Effort string `json:"effort"`
+}
+
 type Ask struct {
 	Channel *db.Channel
 	Bot     uuid.UUID
 	User    uuid.UUID
 	Runner  uuid.UUID
 	Repo    string
-	Agent   string
-	Task    string
+	Choice
+	Task string
 	// Proposed jobs wait for the requester to press Start. Every job a bot
 	// suggests is one, because other people's words can end up in it.
 	Proposed bool
 	Thread   *uuid.UUID // where it was asked for
 }
 
-// Offers returns what a runner said it has.
-func Offers(r db.Runner) (agents []protocol.Agent, repos []protocol.Repo) {
+// Agents returns every coding agent a runner found, also those that can't be
+// used yet.
+func Agents(r db.Runner) (agents []protocol.Agent) {
 	json.Unmarshal(r.Agents, &agents)
+	return
+}
+
+// Offers returns what can be used on a runner's computer.
+func Offers(r db.Runner) (agents []protocol.Agent, repos []protocol.Repo) {
+	for _, a := range Agents(r) {
+		if a.Problem == "" {
+			agents = append(agents, a)
+		}
+	}
 	json.Unmarshal(r.Repos, &repos)
 	return
+}
+
+// check says in words for the person what is wrong with a choice.
+func (c Choice) check(r db.Runner) error {
+	for _, a := range Agents(r) {
+		switch {
+		case a.ID != c.Agent:
+			continue
+		case a.Problem != "":
+			return mistake("%s can't be used on %s. %s Then restart the runner.", a.Name, r.Name, a.Problem)
+		case !a.Offers(c.Model, c.Effort):
+			return mistake("%s on %s doesn't offer that model or effort. Pick another.", a.Name, r.Name)
+		}
+		return nil
+	}
+	return mistake("%s doesn't have that coding agent.", r.Name)
 }
 
 func (s *Service) Start(ctx context.Context, a Ask) (*chat.Message, error) {
@@ -94,9 +129,9 @@ func (s *Service) Start(ctx context.Context, a Ask) (*chat.Message, error) {
 	if err != nil || r.UserID != a.User || r.WorkspaceID != a.Channel.WorkspaceID {
 		return nil, mistake("Pick one of your own connected computers.")
 	}
-	agents, repos := Offers(r)
-	if !hasAgent(agents, a.Agent) {
-		return nil, mistake("%s doesn't have that coding agent.", r.Name)
+	_, repos := Offers(r)
+	if err := a.Choice.check(r); err != nil {
+		return nil, err
 	}
 	if !hasRepo(repos, a.Repo) {
 		return nil, mistake("%s hasn't allowed a repository called %q.", r.Name, a.Repo)
@@ -110,7 +145,7 @@ func (s *Service) Start(ctx context.Context, a Ask) (*chat.Message, error) {
 		With: func(_ pgx.Tx, q *db.Queries, m db.Message) error {
 			_, err := q.CreateJob(ctx, db.CreateJobParams{
 				WorkspaceID: a.Channel.WorkspaceID, ChannelID: a.Channel.ID, MessageID: m.ID, RequestedBy: a.User,
-				RunnerID: &r.ID, Agent: a.Agent, Repo: a.Repo, Task: a.Task, Status: status,
+				RunnerID: &r.ID, Agent: a.Agent, Model: a.Model, Effort: a.Effort, Repo: a.Repo, Task: a.Task, Status: status,
 			})
 			return err
 		},
@@ -124,15 +159,6 @@ func (s *Service) Start(ctx context.Context, a Ask) (*chat.Message, error) {
 	return m, nil
 }
 
-func hasAgent(list []protocol.Agent, id string) bool {
-	for _, a := range list {
-		if a.ID == id {
-			return true
-		}
-	}
-	return false
-}
-
 func hasRepo(list []protocol.Repo, name string) bool {
 	for _, r := range list {
 		if r.Name == name {
@@ -142,11 +168,29 @@ func hasRepo(list []protocol.Repo, name string) bool {
 	return false
 }
 
-// Approve starts a job a bot proposed. Only the person who asked can.
-func (s *Service) Approve(ctx context.Context, job, user uuid.UUID) error {
-	j, err := s.Chat.Q.ApproveJob(ctx, db.ApproveJobParams{ID: job, RequestedBy: user})
+// Approve starts a job a bot proposed. Only the person who asked can, and they
+// can pick another agent or model than the one proposed.
+func (s *Service) Approve(ctx context.Context, j db.Job, user uuid.UUID, c *Choice) error {
+	notTheirs := mistake("Only the person who asked can start this job, and only once.")
+	if j.RequestedBy != user || j.Status != "proposed" {
+		return notTheirs
+	}
+	if j.RunnerID == nil {
+		return mistake("The computer for this job was removed. Ask for the job again.")
+	}
+	r, err := s.Chat.Q.GetRunner(ctx, *j.RunnerID)
+	if err != nil {
+		return err
+	}
+	if c == nil || *c == (Choice{}) {
+		c = &Choice{j.Agent, j.Model, j.Effort}
+	}
+	if err := c.check(r); err != nil {
+		return err
+	}
+	j, err = s.Chat.Q.ApproveJob(ctx, db.ApproveJobParams{ID: j.ID, RequestedBy: user, Agent: c.Agent, Model: c.Model, Effort: c.Effort})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return mistake("Only the person who asked can start this job, and only once.")
+		return notTheirs
 	}
 	if err != nil {
 		return err
@@ -161,16 +205,26 @@ func (s *Service) Approve(ctx context.Context, job, user uuid.UUID) error {
 // Stop ends a job. If its computer is away, the job is closed here and the
 // runner is told as soon as it is back.
 func (s *Service) Stop(ctx context.Context, j db.Job) error {
-	if j.Status == "running" && j.RunnerID != nil {
+	if j.RunnerID != nil && j.Status != "proposed" {
 		s.mu.Lock()
 		c := s.conns[*j.RunnerID]
 		s.mu.Unlock()
 		if c != nil {
+			// Also for one that waits its turn there, or it would still run.
 			c.push(protocol.Message{Type: protocol.JobStop, JobID: j.ID.String()})
-			return nil
+			if j.Status == "running" {
+				return nil
+			}
 		}
 	}
-	return s.finish(ctx, j.ID, protocol.Message{Status: "stopped", Summary: "Stopped before it finished."})
+	why := "Stopped before it finished."
+	switch j.Status {
+	case "proposed":
+		why = "Declined, so nothing ran."
+	case "queued":
+		why = "Stopped before it started."
+	}
+	return s.finish(ctx, j.ID, protocol.Message{Status: "stopped", Summary: why}, true)
 }
 
 func (s *Service) send(j db.Job) {
@@ -186,7 +240,7 @@ func (s *Service) send(j db.Job) {
 }
 
 func run(j db.Job) protocol.Message {
-	return protocol.Message{Type: protocol.JobRun, JobID: j.ID.String(), Agent: j.Agent, Repo: j.Repo, Task: j.Task}
+	return protocol.Message{Type: protocol.JobRun, JobID: j.ID.String(), Agent: j.Agent, Model: j.Model, Effort: j.Effort, Repo: j.Repo, Task: j.Task}
 }
 
 func (c *conn) push(m protocol.Message) {
@@ -319,7 +373,7 @@ func (s *Service) resume(ctx context.Context, c *conn, hi protocol.Message) erro
 	}
 	for _, j := range running {
 		if !has[j.ID.String()] {
-			if err := s.finish(ctx, j.ID, protocol.Message{Status: "failed", Summary: "The runner restarted while this job was running. Work it had saved is still on its branch."}); err != nil {
+			if err := s.finish(ctx, j.ID, protocol.Message{Status: "failed", Summary: "The runner restarted while this job was running. Work it had saved is still on its branch."}, true); err != nil {
 				return err
 			}
 		}
@@ -388,14 +442,15 @@ func (s *Service) receive(ctx context.Context, r db.Runner, m protocol.Message) 
 		if m.Status != "done" && m.Status != "stopped" {
 			m.Status = "failed"
 		}
-		return s.finish(ctx, id, m)
+		return s.finish(ctx, id, m, false)
 	}
 	return nil
 }
 
-func (s *Service) finish(ctx context.Context, id uuid.UUID, m protocol.Message) error {
+// finish closes a job. Set keepBranch when the runner hasn't said what is left.
+func (s *Service) finish(ctx context.Context, id uuid.UUID, m protocol.Message, keepBranch bool) error {
 	j, err := s.Chat.Q.FinishJob(ctx, db.FinishJobParams{
-		ID: id, Status: m.Status, Summary: clip(m.Summary, maxText), Diffstat: clip(m.Diffstat, maxText), Branch: clip(m.Branch, 200),
+		ID: id, Status: m.Status, Summary: clip(m.Summary, maxText), Diffstat: clip(m.Diffstat, maxText), Branch: clip(m.Branch, 200), KeepBranch: keepBranch,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil

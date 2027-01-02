@@ -30,9 +30,14 @@ export type Channel = {
   /** Who is in a private channel or a direct message, and which guests are in a public channel. */
   user_ids: string[]; bot_ids: string[]; private: boolean; created_by: string | null;
 };
+export type Model = { id: string; name: string; efforts?: string[] };
+/** A coding agent on someone's computer. One with a problem can't be used yet. */
+export type Agent = { id: string; name: string; version: string; models?: Model[]; problem?: string };
+/** An empty model or effort is the agent's own default. */
+export type Choice = { agent: string; model: string; effort: string };
 export type Runner = {
   id: string; name: string; online: boolean;
-  agents: { id: string; name: string; version: string }[]; repos: { name: string; branch: string }[];
+  agents: Agent[]; repos: { name: string; branch: string }[];
 };
 export type Workspace = {
   id: string; name: string; role: Member["role"]; members: Member[]; bots: Bot[]; channels: Channel[];
@@ -42,8 +47,8 @@ export type Provider = { id: string; kind: string; format: "openai" | "anthropic
 export type Providers = { providers: Provider[]; provider_id: string | null; model: string; can_keep_keys: boolean };
 export type JobStatus = "proposed" | "queued" | "running" | "done" | "failed" | "stopped";
 export type Job = {
-  id: string; requested_by: string; runner_id: string | null; runner_name: string; agent: string; repo: string; task: string;
-  status: JobStatus; branch: string; summary: string; diffstat: string;
+  id: string; requested_by: string; runner_id: string | null; runner_name: string; agent: string; model: string; effort: string; repo: string; task: string;
+  status: JobStatus; started_at: string | null; branch: string; summary: string; diffstat: string;
 };
 export type Message = {
   id: string; channel_id: string; seq: number; rev: number; user_id: string | null; bot_id: string | null;

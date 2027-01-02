@@ -465,7 +465,11 @@ func sh(t *testing.T, dir, script string) string {
 
 const fakeClaude = `#!/bin/sh
 [ "$1" = "--version" ] && { echo "9.9.9 (Fake Claude)"; exit 0; }
+[ "$1" = "auth" ] && { echo '{"loggedIn":true}'; exit 0; }
 task=$(cat)
+case "$task" in *control_request*)
+echo '{"type":"control_response","response":{"response":{"models":[{"value":"sonnet","displayName":"Sonnet","supportedEffortLevels":["low","high"]},{"value":"haiku","displayName":"Haiku"}]}}}'; exit 0;;
+esac
 line() { printf '%s\n' "$1"; }
 line '{"type":"system","subtype":"init"}'
 line '{"type":"assistant","message":{"content":[{"type":"text","text":"Looking at the code."}]}}'
@@ -473,7 +477,7 @@ case "$task" in
 *slow*) echo half > half.txt; sleep 60 & wait;;
 *crash*) echo "it broke" >&2; exit 3;;
 *nothing*) ;;
-*) echo done > "made by $$.txt"; line "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Write\",\"input\":{\"file_path\":\"$PWD/new.txt\"}}]}}";;
+*) echo "$*" > "made by $$.txt"; line "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Write\",\"input\":{\"file_path\":\"$PWD/new.txt\"}}]}}";;
 esac
 line '{"type":"result","subtype":"success","is_error":false,"result":"All done."}'
 `
@@ -486,6 +490,7 @@ func (p *person) computer(ws string) (runnerID, repo string, stop func()) {
 	bin := filepath.Join(home, "bin")
 	os.MkdirAll(bin, 0o755)
 	os.WriteFile(filepath.Join(bin, "claude"), []byte(fakeClaude), 0o755)
+	p.t.Setenv("HOME", home) // not the real agents of whoever runs the tests
 	p.t.Setenv("PATH", bin+":/usr/bin:/bin")
 	p.t.Setenv("CREWHATCH_RUNNER_HOME", filepath.Join(home, "runner"))
 	p.t.Setenv("CREWHATCH_TOKEN_FILE", "1")
@@ -598,10 +603,212 @@ func TestJobStopFailureAndNoChanges(t *testing.T) {
 	if s := a.job(general, crash)["summary"].(string); !strings.Contains(s, "it broke") {
 		t.Errorf("the reason was lost: %q", s)
 	}
+	// Two jobs run at a time. One that waits its turn and is stopped never runs.
+	one, oneJob := begin("slow one")
+	two, twoJob := begin("slow two")
+	eventually(t, "both run", func() bool {
+		return a.job(general, one)["status"] == "running" && a.job(general, two)["status"] == "running"
+	})
+	wait, waitJob := begin("waiting work")
+	time.Sleep(200 * time.Millisecond)
+	a.do(204, "POST", "/api/jobs/"+waitJob+"/stop", nil)
+	a.do(204, "POST", "/api/jobs/"+oneJob+"/stop", nil)
+	a.do(204, "POST", "/api/jobs/"+twoJob+"/stop", nil)
+	eventually(t, "both stop", func() bool {
+		return a.job(general, one)["status"] == "stopped" && a.job(general, two)["status"] == "stopped"
+	})
+	time.Sleep(300 * time.Millisecond)
+	if j := a.job(general, wait); j["status"] != "stopped" || j["started_at"] != nil || j["summary"] != "Stopped before it started." {
+		t.Errorf("got %v", j)
+	}
+	if out := sh(t, repo, "git branch --list 'crewhatch/waiting*'"); out != "" {
+		t.Errorf("a job that was stopped while it waited still ran: %s", out)
+	}
+
 	none, _ := begin("nothing to do")
 	eventually(t, "done", func() bool { return a.job(general, none)["status"] == "done" })
 	if out := sh(t, repo, "git branch --list 'crewhatch/nothing*'"); out != "" {
 		t.Errorf("an empty branch was left: %s", out)
+	}
+	if b := a.job(general, none)["branch"]; b != "" {
+		t.Errorf("the job still names a branch that is gone: %v", b)
+	}
+}
+
+func TestPickingAModel(t *testing.T) {
+	w := start(t, scripted(func(ctx context.Context, r model.Request) (string, error) {
+		in, _ := json.Marshal(obj{"computer": "Laptop", "repo": "shop", "agent": "claude-code", "task": "Add search"})
+		r.CallTool(ctx, "propose_coding_job", in)
+		return "Have a look.", nil
+	}))
+	a := w.signup("Asha")
+	ws, general := a.team("engineer")
+	rid, repo, _ := a.computer(ws)
+	models := a.do(200, "GET", "/api/workspaces/"+ws, nil)["runners"].([]any)[0].(obj)["agents"].([]any)[0].(obj)["models"].([]any)
+	if len(models) != 2 || models[0].(obj)["name"] != "Sonnet" {
+		t.Fatalf("got %v", models)
+	}
+	at := "/api/channels/" + general + "/jobs"
+	ask := func(model, effort string) obj {
+		return obj{"runner_id": rid, "repo": "shop", "agent": "claude-code", "task": "Tidy up", "model": model, "effort": effort}
+	}
+	for _, bad := range []obj{ask("opus", ""), ask("--dangerously-skip-permissions", ""), ask("haiku", "high"), ask("", "high"), ask("sonnet", "huge")} {
+		a.do(400, "POST", at, bad)
+	}
+	used := func(j obj) string { return sh(t, repo, "git show "+j["branch"].(string)+" | grep '^+--print'") }
+
+	id := a.do(201, "POST", at, ask("sonnet", "high"))["id"].(string)
+	eventually(t, "done", func() bool { return a.job(general, id)["status"] == "done" })
+	j := a.job(general, id)
+	if got := used(j); j["model"] != "sonnet" || j["effort"] != "high" || !strings.HasSuffix(got, "--model=sonnet --effort=high") {
+		t.Errorf("got %v with %s", j, got)
+	}
+
+	// The person can change what a teammate proposed, and only to what is there.
+	a.say(general, "@Engineer add search please")
+	var job obj
+	eventually(t, "proposal", func() bool {
+		for _, m := range a.messages(general, "") {
+			if j, ok := m["job"].(obj); ok && j["status"] == "proposed" {
+				job = j
+			}
+		}
+		return job != nil
+	})
+	path := "/api/jobs/" + job["id"].(string) + "/start"
+	a.do(400, "POST", path, obj{"agent": "codex"})
+	a.do(400, "POST", path, obj{"agent": "claude-code", "model": "opus"})
+	a.do(204, "POST", path, obj{"agent": "claude-code", "model": "haiku"})
+	eventually(t, "done", func() bool { return a.job(general, job["message_id"].(string))["status"] == "done" })
+	j = a.job(general, job["message_id"].(string))
+	if got := used(j); j["model"] != "haiku" || !strings.HasSuffix(got, "--model=haiku") {
+		t.Errorf("got %v with %s", j, got)
+	}
+}
+
+// A model that read about a finished job once wrote the next one itself.
+func TestBotCannotMakeUpAJob(t *testing.T) {
+	var mu sync.Mutex
+	var last model.Request
+	answer, second := "", ""
+	set := func(s string) { mu.Lock(); answer = s; mu.Unlock() }
+	setSecond := func(s string) { mu.Lock(); second = s; mu.Unlock() }
+	w := start(t, scripted(func(ctx context.Context, r model.Request) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if strings.Contains(r.Turns[len(r.Turns)-1].Text, "You didn't use propose_coding_job") {
+			if len(r.Tools) != 1 {
+				t.Errorf("more than the job tool on the second chance: %d", len(r.Tools))
+			}
+			if second == "propose" {
+				in, _ := json.Marshal(obj{"computer": "Laptop", "repo": "shop", "agent": "claude-code", "task": "Add a footer"})
+				r.CallTool(ctx, "propose_coding_job", in)
+				return "Proposed.", nil
+			}
+			return second, nil
+		}
+		last = r
+		if answer == "propose" {
+			in, _ := json.Marshal(obj{"computer": "Laptop", "repo": "shop", "agent": "claude-code", "task": "Add search"})
+			r.CallTool(ctx, "propose_coding_job", in)
+			return "Press **Start** to run it.\n\n[coding job in shop, done] Add search\nResult: Done.", nil
+		}
+		return answer, nil
+	}))
+	a := w.signup("Asha")
+	ws, general := a.team("engineer")
+	rid, _, _ := a.computer(ws)
+	ask := func(text string) string {
+		t.Helper()
+		before := len(a.messages(general, ""))
+		a.say(general, "@Engineer "+text)
+		said := ""
+		eventually(t, "an answer", func() bool {
+			list := a.messages(general, "")
+			for _, m := range list {
+				if m["bot_id"] != nil && m["job"] == nil && m["status"] == "working" {
+					return false
+				}
+			}
+			newest := 0.0
+			for _, m := range list {
+				if seq := m["seq"].(float64); m["bot_id"] != nil && m["job"] == nil && seq > newest {
+					newest, said = seq, m["body"].(string)
+				}
+			}
+			return len(list) >= before+2
+		})
+		return said
+	}
+	id := a.do(201, "POST", "/api/channels/"+general+"/jobs", obj{"runner_id": rid, "repo": "shop", "agent": "claude-code", "task": "Fix the login page"})["id"].(string)
+	eventually(t, "done", func() bool { return a.job(general, id)["status"] == "done" })
+	branch := a.job(general, id)["branch"].(string)
+
+	set("Plan: I change the README.\n\n[coding job in shop, done] Rewrite the README\nResult: Done on branch `chore/readme`.")
+	if got := ask("rewrite the readme"); got != "Plan: I change the README.\n\nNo coding job was created in this reply, so nothing will run. Ask me again and I'll propose one." {
+		t.Errorf("a made-up job got through: %q", got)
+	}
+	for _, turn := range last.Turns {
+		if turn.Bot && strings.Contains(turn.Text, "Fix the login page") {
+			t.Errorf("a job is shown as the bot's own words: %q", turn.Text)
+		}
+	}
+	if all := last.Turns[len(last.Turns)-1].Text; !strings.Contains(all, "[Crewhatch] The coding job for Asha in shop is finished. Branch: "+branch+".") {
+		t.Errorf("the news about the job is missing: %q", all)
+	}
+	if !strings.Contains(last.System, `"Fix the login page". It is finished. Branch: `+branch) {
+		t.Error("the list of real jobs is missing")
+	}
+	set("[Crewhatch] The coding job for Asha in shop is finished.")
+	if got := ask("is it done?"); !strings.HasPrefix(got, "No coding job was created") {
+		t.Errorf("the app's voice was copied: %q", got)
+	}
+	set("The job is ready, press **Start** to run it.")
+	if got := ask("and now?"); !strings.HasPrefix(got, "No coding job was created") {
+		t.Errorf("a card that isn't there was promised: %q", got)
+	}
+	setSecond("Which page do you mean?")
+	if got := ask("change the page"); got != "Which page do you mean?" {
+		t.Errorf("the corrected answer is missing: %q", got)
+	}
+	setSecond("propose")
+	for _, text := range []string{"Job proposed. Press Start to run it.", "Plan: add a footer. Check: the tests pass."} {
+		set(text)
+		if got := ask("add a footer"); got != text {
+			t.Errorf("got %q", got)
+		}
+		made := 0
+		for _, m := range a.messages(general, "") {
+			if j, ok := m["job"].(obj); ok && j["status"] == "proposed" {
+				made++
+				a.do(204, "POST", "/api/jobs/"+j["id"].(string)+"/stop", nil)
+			}
+		}
+		if made != 1 {
+			t.Errorf("%d jobs after %q", made, text)
+		}
+	}
+	set("propose")
+	if got := ask("propose it"); got != "Press **Start** to run it." {
+		t.Errorf("got %q", got)
+	}
+	var job obj
+	for _, m := range a.messages(general, "") {
+		if j, ok := m["job"].(obj); ok && j["status"] == "proposed" {
+			job = j
+		}
+	}
+	if job == nil {
+		t.Fatal("no real job")
+	}
+	// While a card waits, pointing at its button is right.
+	set("Press Start on the card above.")
+	if got := ask("what do I do?"); got != "Press Start on the card above." {
+		t.Errorf("got %q", got)
+	}
+	a.do(204, "POST", "/api/jobs/"+job["id"].(string)+"/stop", nil)
+	if j := a.job(general, job["message_id"].(string)); j["summary"] != "Declined, so nothing ran." || j["started_at"] != nil {
+		t.Errorf("got %v", j)
 	}
 }
 

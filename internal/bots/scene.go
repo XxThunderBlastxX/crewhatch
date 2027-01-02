@@ -3,6 +3,7 @@ package bots
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,8 @@ type scene struct {
 	offers    []tools.Offer // what this bot may use for the asker, here
 	notes     []string      // a line about each kind of tool
 	computers []db.Runner   // the asker's own, online now
+	codes     bool          // its role works with a coding agent
+	jobs      []db.Job      // the newest coding jobs in this chat
 	memory    []db.Note     // what it was told to remember
 	selected  []db.Note     // notes included in the prompt
 	levels    []string      // where it may save more
@@ -78,6 +81,11 @@ func (e *Engine) scene(ctx context.Context, r *run, query string) (*scene, error
 	for _, r := range mine {
 		if !s.guest && e.Jobs.Online(r.ID) {
 			s.computers = append(s.computers, r)
+		}
+	}
+	if s.codes = slices.Contains(r.role.Needs, "coding_agent"); s.codes {
+		if s.jobs, err = e.Chat.Q.ListJobsInChannel(ctx, c.ID); err != nil {
+			return nil, err
 		}
 	}
 	if err = s.loadMemory(ctx, asker, query); err != nil {
@@ -132,15 +140,13 @@ func (s *scene) readChannel(ctx context.Context, reply, to *db.Message) error {
 	for i := len(views) - 1; i >= 0; i-- { // oldest first
 		m := views[i]
 		text := m.Body
+		// Cards are told as news from the app and not as the bot's own words, so
+		// the bot doesn't learn to write such lines instead of using the tool.
 		if m.Job != nil {
-			text = fmt.Sprintf("[coding job in %s, %s] %s", m.Job.Repo, m.Job.Status, m.Job.Task)
-			if m.Job.Summary != "" {
-				text += "\nResult: " + m.Job.Summary
-			}
+			s.say(false, "[Crewhatch] "+jobLine(&m.Job.Job, names))
+			continue
 		}
 		if m.Action != nil {
-			// Told as news from the app and not as the bot's own words, so the bot
-			// doesn't learn to write such lines instead of using the tool.
 			s.say(false, "[Crewhatch] "+actionLine(m.Action, names[m.Action.BotID]))
 			continue
 		}
@@ -154,8 +160,12 @@ func (s *scene) readChannel(ctx context.Context, reply, to *db.Message) error {
 		if m.BotID != nil && isApprovalNotice(text) {
 			continue
 		}
+		if m.BotID != nil {
+			text, _ = withoutNews(text) // from before such answers were corrected
+			text = withoutPromise(text)
+		}
 		text += s.fileLines(m.Files)
-		if m.Status == "working" && m.Job == nil || strings.TrimSpace(text) == "" {
+		if m.Status == "working" || strings.TrimSpace(text) == "" {
 			continue
 		}
 		own := m.BotID != nil && *m.BotID == bot.ID
@@ -287,6 +297,10 @@ func (s *scene) system(t *run) string {
 		if n != "coding_agent" {
 			continue
 		}
+		p("- Only propose_coding_job makes a coding job, and it runs only after the person presses Start on its card. Use the tool again for every new job. Never say a job was proposed, started or finished unless the tool or the list below says so.")
+		p("- The card shows the result by itself. You get no turn when a job ends, so don't promise to report back.")
+		p("- The app commits a job's changes to its branch, even if the result says nothing was committed. Merging is up to a person.")
+		p("- %s", jobList(s.jobs))
 		if len(s.computers) == 0 {
 			p("- Coding agent: %s has no computer connected right now.", s.asker)
 		}

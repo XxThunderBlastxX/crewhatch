@@ -18,6 +18,10 @@ import (
 
 const jobTime = time.Hour
 
+// aboutCommits keeps an agent from reporting that its work isn't committed,
+// which people and teammates would then believe.
+const aboutCommits = "\n\nNote from Crewhatch: you are already on a new branch of your own. When you finish, the app commits every change you made to it. Don't commit, and don't say in your report whether anything was committed."
+
 // left is written beside a job's files, so work can be saved after a crash.
 type left struct{ Repo, Task string }
 
@@ -54,7 +58,7 @@ func message(task, prefix string) string {
 }
 
 // work runs one job from start to finish and reports it through say.
-func (c *Config) work(ctx context.Context, m protocol.Message, say func(protocol.Message)) {
+func (c *Config) work(ctx context.Context, m protocol.Message, have []Installed, say func(protocol.Message)) {
 	n := 0
 	home, _ := os.UserHomeDir()
 	dir := c.jobDir(m.JobID)
@@ -71,9 +75,16 @@ func (c *Config) work(ctx context.Context, m protocol.Message, say func(protocol
 		end("failed", "This computer doesn't allow that repository or agent.", "", "")
 		return
 	}
-	program, err := exec.LookPath(a.Program)
-	if err != nil {
+	mine := pick(have, m.Agent)
+	switch {
+	case mine == nil:
 		end("failed", a.Name+" is no longer installed on this computer.", "", "")
+		return
+	case mine.Problem != "":
+		end("failed", a.Name+" can't work on this computer yet. "+mine.Problem+" Then restart the runner.", "", "")
+		return
+	case !mine.Offers(m.Model, m.Effort):
+		end("failed", a.Name+" on this computer doesn't offer "+strings.TrimSpace(m.Model+" "+m.Effort)+" now. Start the job again with another model.", "", "")
 		return
 	}
 
@@ -95,11 +106,22 @@ func (c *Config) work(ctx context.Context, m protocol.Message, say func(protocol
 		return
 	}
 	say(protocol.Message{Type: protocol.JobStarted, JobID: m.JobID, Branch: branch})
-	note("note", fmt.Sprintf("%s started on a new branch from %s at %s", a.Name, branchOf(calm, repo.Path), base[:7]))
+	with := a.Name
+	if m.Model != "" {
+		with += " with " + m.Model
+	}
+	if m.Effort != "" {
+		with += ", " + m.Effort + " effort,"
+	}
+	note("note", fmt.Sprintf("%s started on a new branch from %s at %s", with, branchOf(calm, repo.Path), base[:7]))
 
 	runCtx, cancel := context.WithTimeout(ctx, jobTime)
 	defer cancel()
-	last, problem := runAgent(runCtx, program, a, dir, repo, m.Task, note)
+	do := runAgent
+	if a.Read == nil {
+		do = runACP
+	}
+	last, problem := do(runCtx, mine.path, a, job{dir: dir, repo: repo, task: m.Task + aboutCommits, model: m.Model, effort: m.Effort}, func(kind, text string) { note(kind, short(text)) })
 
 	prefix := ""
 	if problem != "" || ctx.Err() != nil {
@@ -134,15 +156,11 @@ func (c *Config) work(ctx context.Context, m protocol.Message, say func(protocol
 	}
 }
 
-func runAgent(ctx context.Context, program string, a *Agent, dir string, repo *Repo, task string, note func(kind, text string)) (last, problem string) {
-	cmd := exec.CommandContext(ctx, program, a.Args(dir, repo)...)
-	cmd.Dir = dir
-	cmd.Stdin = strings.NewReader(task) // not an argument, so it can't be read as an option
-	for _, v := range os.Environ() {
-		if !strings.HasPrefix(v, "CREWHATCH_") {
-			cmd.Env = append(cmd.Env, v)
-		}
-	}
+func runAgent(ctx context.Context, program string, a *Agent, j job, note func(kind, text string)) (last, problem string) {
+	cmd := exec.CommandContext(ctx, program, a.Args(j)...)
+	cmd.Dir = j.dir
+	cmd.Stdin = strings.NewReader(j.task) // not an argument, so it can't be read as an option
+	cmd.Env = agentEnv(a.env(j.repo)...)
 	ownGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	var errs tail
@@ -168,7 +186,7 @@ func runAgent(ctx context.Context, program string, a *Agent, dir string, repo *R
 		if len(bytes.TrimSpace(line)) > 0 {
 			events, l, p := a.Read(line)
 			for _, e := range events {
-				note(e.Kind, short(e.Text))
+				note(e.Kind, e.Text)
 			}
 			if l != "" {
 				last = l

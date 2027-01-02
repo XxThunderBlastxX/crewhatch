@@ -150,6 +150,8 @@ type Job struct {
 	CreatedAt   time.Time  `json:"created_at"`
 	StartedAt   *time.Time `json:"started_at"`
 	FinishedAt  *time.Time `json:"finished_at"`
+	Model       string     `json:"model"`
+	Effort      string     `json:"effort"`
 }
 
 type JobEvent struct {

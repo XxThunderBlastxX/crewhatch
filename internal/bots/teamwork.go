@@ -46,6 +46,7 @@ type run struct {
 
 	failures  map[uuid.UUID]int // of connected tools, shared with the bots it asks
 	approvals int               // cards requested in this turn, including delegated work
+	proposed  bool              // a coding job was created in this turn
 	ended     string            // how an asked bot closed the request early, and its words
 	words     string
 }
@@ -480,6 +481,7 @@ func (e *Engine) handle(ctx context.Context, r *run, to *db.Bot, q *db.BotReques
 		return e.think(turn, sub, s)
 	}()
 	r.approvals += sub.approvals
+	r.proposed = r.proposed || sub.proposed
 	text, err = strings.TrimSpace(text), stopped(turn, err)
 
 	end := db.FinishBotRequestParams{ID: q.ID, Status: "done", Answer: text}

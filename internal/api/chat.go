@@ -293,8 +293,8 @@ func (s *Server) startJob(c *gin.Context) {
 	var in struct {
 		RunnerID uuid.UUID `json:"runner_id"`
 		Repo     string    `json:"repo"`
-		Agent    string    `json:"agent"`
 		Task     string    `json:"task"`
+		jobs.Choice
 	}
 	if !read(c, &in) {
 		return
@@ -322,7 +322,7 @@ func (s *Server) startJob(c *gin.Context) {
 		refuse(c, 400, "Add an Engineer to your team first.")
 		return
 	}
-	m, err := s.Jobs.Start(c, jobs.Ask{Channel: ch, Bot: bot.ID, User: me(c).ID, Runner: in.RunnerID, Repo: in.Repo, Agent: in.Agent, Task: in.Task})
+	m, err := s.Jobs.Start(c, jobs.Ask{Channel: ch, Bot: bot.ID, User: me(c).ID, Runner: in.RunnerID, Repo: in.Repo, Choice: in.Choice, Task: in.Task})
 	if err != nil {
 		fail(c, err)
 		return
@@ -340,7 +340,14 @@ func (s *Server) jobEvents(c *gin.Context) {
 }
 
 func (s *Server) approveJob(c *gin.Context) {
-	if err := s.Jobs.Approve(c, c.MustGet("job").(*db.Job).ID, me(c).ID); err != nil {
+	var choice *jobs.Choice // without one, the job starts as it was proposed
+	if c.Request.ContentLength != 0 {
+		choice = &jobs.Choice{}
+		if !read(c, choice) {
+			return
+		}
+	}
+	if err := s.Jobs.Approve(c, *c.MustGet("job").(*db.Job), me(c).ID, choice); err != nil {
 		fail(c, err)
 		return
 	}

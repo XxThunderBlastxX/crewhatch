@@ -84,12 +84,16 @@ func run(args []string) error {
 		} else {
 			fmt.Printf("Paired with %s at %s as %q.\n", cfg.Workspace, cfg.Server, cfg.Name)
 		}
-		agents := runner.Find(ctx)
+		agents := cfg.Agents(ctx)
 		if len(agents) == 0 {
-			fmt.Println("No coding agent found. Install Claude Code or Codex and sign in to it.")
+			fmt.Println("No coding agent found. Install Claude Code, Codex or OpenCode and sign in to it.")
 		}
 		for _, a := range agents {
-			fmt.Printf("Agent: %s, %s\n", a.Name, a.Version)
+			if a.Problem != "" {
+				fmt.Printf("Agent: %s can't be used. %s\n", a.Name, a.Problem)
+				continue
+			}
+			fmt.Printf("Agent: %s, %s, %d models to pick from\n", a.Name, a.Version, len(a.Models))
 		}
 		for _, r := range cfg.Repos {
 			fmt.Printf("Repository: %s, %s\n", r.Name, r.Path)
@@ -134,7 +138,7 @@ func repo(ctx context.Context, cfg *runner.Config, args []string) error {
 	case "add":
 		var allow list
 		f := flag.NewFlagSet("repo add", flag.ContinueOnError)
-		f.Var(&allow, "allow", "a command Claude Code may run here without asking")
+		f.Var(&allow, "allow", "a command Claude Code and OpenCode may run here without asking")
 		if err := f.Parse(args[2:]); err != nil {
 			return err
 		}

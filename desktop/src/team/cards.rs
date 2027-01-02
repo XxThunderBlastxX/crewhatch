@@ -323,14 +323,23 @@ impl Team {
             "running" => ("Working".into(), LEAF),
             "done" => ("Finished".into(), LEAF),
             "failed" => ("Didn't finish".into(), ALARM),
+            "stopped" if j.started_at.is_none() => ("Not started".into(), SOFT),
             "stopped" => ("Stopped".into(), SOFT),
             _ => (String::new(), SOFT),
         };
         let agent = match j.agent.as_str() {
             "claude-code" => "Claude Code",
             "codex" => "Codex",
+            "opencode" => "OpenCode",
             other => other,
         };
+        let mut agent = agent.to_string();
+        if !j.model.is_empty() {
+            agent = format!("{agent}, {}", j.model);
+        }
+        if !j.effort.is_empty() {
+            agent = format!("{agent}, {} effort", j.effort);
+        }
         let changed = j.diffstat.lines().last().unwrap_or_default().trim();
         let to = |what| format!("/jobs/{}/{what}", j.id);
         let mut list = vec![];
@@ -355,8 +364,8 @@ impl Team {
         .child(
             heading(j.task.clone())
                 .id(ElementId::Name(format!("task-{}", j.id).into()))
-                .max_h(px(290.))
-                .overflow_y_scroll(),
+                // Nobody should approve a task they can't see the end of.
+                .when(!proposed, |d| d.max_h(px(290.)).overflow_y_scroll()),
         )
         .when(!j.summary.is_empty(), |d| {
             d.child(div().mt_2().child(text::view(&m.id, &j.summary)))

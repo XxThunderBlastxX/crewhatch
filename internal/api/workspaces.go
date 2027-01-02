@@ -247,8 +247,8 @@ func (s *Server) showWorkspace(c *gin.Context) {
 	}
 	computers := make([]runnerView, len(mine))
 	for i, r := range mine {
-		agents, repos := jobs.Offers(r)
-		computers[i] = runnerView{r.ID, r.Name, s.Jobs.Online(r.ID), agents, repos}
+		_, repos := jobs.Offers(r)
+		computers[i] = runnerView{r.ID, r.Name, s.Jobs.Online(r.ID), jobs.Agents(r), repos}
 	}
 	warnings := []string{}
 	if tools.IsAdmin(member(c).Role) {

@@ -37,16 +37,25 @@ func (q *Queries) AddJobEvent(ctx context.Context, arg AddJobEventParams) (int64
 }
 
 const approveJob = `-- name: ApproveJob :one
-UPDATE jobs SET status = 'queued' WHERE id = $1 AND requested_by = $2 AND status = 'proposed' RETURNING id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at
+UPDATE jobs SET status = 'queued', agent = $3, model = $4, effort = $5 WHERE id = $1 AND requested_by = $2 AND status = 'proposed' RETURNING id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at, model, effort
 `
 
 type ApproveJobParams struct {
 	ID          uuid.UUID `json:"id"`
 	RequestedBy uuid.UUID `json:"requested_by"`
+	Agent       string    `json:"agent"`
+	Model       string    `json:"model"`
+	Effort      string    `json:"effort"`
 }
 
 func (q *Queries) ApproveJob(ctx context.Context, arg ApproveJobParams) (Job, error) {
-	row := q.db.QueryRow(ctx, approveJob, arg.ID, arg.RequestedBy)
+	row := q.db.QueryRow(ctx, approveJob,
+		arg.ID,
+		arg.RequestedBy,
+		arg.Agent,
+		arg.Model,
+		arg.Effort,
+	)
 	var i Job
 	err := row.Scan(
 		&i.ID,
@@ -65,13 +74,15 @@ func (q *Queries) ApproveJob(ctx context.Context, arg ApproveJobParams) (Job, er
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.Model,
+		&i.Effort,
 	)
 	return i, err
 }
 
 const createJob = `-- name: CreateJob :one
-INSERT INTO jobs (workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at
+INSERT INTO jobs (workspace_id, channel_id, message_id, requested_by, runner_id, agent, model, effort, repo, task, status)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at, model, effort
 `
 
 type CreateJobParams struct {
@@ -81,6 +92,8 @@ type CreateJobParams struct {
 	RequestedBy uuid.UUID  `json:"requested_by"`
 	RunnerID    *uuid.UUID `json:"runner_id"`
 	Agent       string     `json:"agent"`
+	Model       string     `json:"model"`
+	Effort      string     `json:"effort"`
 	Repo        string     `json:"repo"`
 	Task        string     `json:"task"`
 	Status      string     `json:"status"`
@@ -94,6 +107,8 @@ func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) (Job, erro
 		arg.RequestedBy,
 		arg.RunnerID,
 		arg.Agent,
+		arg.Model,
+		arg.Effort,
 		arg.Repo,
 		arg.Task,
 		arg.Status,
@@ -116,6 +131,8 @@ func (q *Queries) CreateJob(ctx context.Context, arg CreateJobParams) (Job, erro
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.Model,
+		&i.Effort,
 	)
 	return i, err
 }
@@ -192,24 +209,27 @@ func (q *Queries) DeleteRunner(ctx context.Context, arg DeleteRunnerParams) (int
 }
 
 const finishJob = `-- name: FinishJob :one
-UPDATE jobs SET status = $2, summary = $3, diffstat = $4, branch = CASE WHEN $5::text = '' THEN branch ELSE $5::text END, finished_at = now()
-WHERE id = $1 AND status IN ('proposed', 'queued', 'running') RETURNING id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at
+UPDATE jobs SET status = $2, summary = $3, diffstat = $4, branch = CASE WHEN $5::boolean THEN branch ELSE $6::text END, finished_at = now()
+WHERE id = $1 AND status IN ('proposed', 'queued', 'running') RETURNING id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at, model, effort
 `
 
 type FinishJobParams struct {
-	ID       uuid.UUID `json:"id"`
-	Status   string    `json:"status"`
-	Summary  string    `json:"summary"`
-	Diffstat string    `json:"diffstat"`
-	Branch   string    `json:"branch"`
+	ID         uuid.UUID `json:"id"`
+	Status     string    `json:"status"`
+	Summary    string    `json:"summary"`
+	Diffstat   string    `json:"diffstat"`
+	KeepBranch bool      `json:"keep_branch"`
+	Branch     string    `json:"branch"`
 }
 
+// The runner knows whether a branch was left. Without its word, the last known one stays.
 func (q *Queries) FinishJob(ctx context.Context, arg FinishJobParams) (Job, error) {
 	row := q.db.QueryRow(ctx, finishJob,
 		arg.ID,
 		arg.Status,
 		arg.Summary,
 		arg.Diffstat,
+		arg.KeepBranch,
 		arg.Branch,
 	)
 	var i Job
@@ -230,12 +250,14 @@ func (q *Queries) FinishJob(ctx context.Context, arg FinishJobParams) (Job, erro
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.Model,
+		&i.Effort,
 	)
 	return i, err
 }
 
 const getJob = `-- name: GetJob :one
-SELECT id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at FROM jobs WHERE id = $1
+SELECT id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at, model, effort FROM jobs WHERE id = $1
 `
 
 func (q *Queries) GetJob(ctx context.Context, id uuid.UUID) (Job, error) {
@@ -258,6 +280,8 @@ func (q *Queries) GetJob(ctx context.Context, id uuid.UUID) (Job, error) {
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.Model,
+		&i.Effort,
 	)
 	return i, err
 }
@@ -337,7 +361,7 @@ func (q *Queries) ListJobEvents(ctx context.Context, jobID uuid.UUID) ([]JobEven
 }
 
 const listJobsForMessages = `-- name: ListJobsForMessages :many
-SELECT id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at FROM jobs WHERE message_id = ANY($1::uuid[])
+SELECT id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at, model, effort FROM jobs WHERE message_id = ANY($1::uuid[])
 `
 
 func (q *Queries) ListJobsForMessages(ctx context.Context, messageIds []uuid.UUID) ([]Job, error) {
@@ -366,6 +390,51 @@ func (q *Queries) ListJobsForMessages(ctx context.Context, messageIds []uuid.UUI
 			&i.CreatedAt,
 			&i.StartedAt,
 			&i.FinishedAt,
+			&i.Model,
+			&i.Effort,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listJobsInChannel = `-- name: ListJobsInChannel :many
+SELECT id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at, model, effort FROM jobs WHERE channel_id = $1 ORDER BY created_at DESC LIMIT 10
+`
+
+func (q *Queries) ListJobsInChannel(ctx context.Context, channelID uuid.UUID) ([]Job, error) {
+	rows, err := q.db.Query(ctx, listJobsInChannel, channelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Job{}
+	for rows.Next() {
+		var i Job
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.ChannelID,
+			&i.MessageID,
+			&i.RequestedBy,
+			&i.RunnerID,
+			&i.Agent,
+			&i.Repo,
+			&i.Task,
+			&i.Status,
+			&i.Branch,
+			&i.Summary,
+			&i.Diffstat,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.Model,
+			&i.Effort,
 		); err != nil {
 			return nil, err
 		}
@@ -378,7 +447,7 @@ func (q *Queries) ListJobsForMessages(ctx context.Context, messageIds []uuid.UUI
 }
 
 const listQueuedJobs = `-- name: ListQueuedJobs :many
-SELECT id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at FROM jobs WHERE runner_id = $1 AND status = 'queued' ORDER BY created_at
+SELECT id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at, model, effort FROM jobs WHERE runner_id = $1 AND status = 'queued' ORDER BY created_at
 `
 
 func (q *Queries) ListQueuedJobs(ctx context.Context, runnerID *uuid.UUID) ([]Job, error) {
@@ -407,6 +476,8 @@ func (q *Queries) ListQueuedJobs(ctx context.Context, runnerID *uuid.UUID) ([]Jo
 			&i.CreatedAt,
 			&i.StartedAt,
 			&i.FinishedAt,
+			&i.Model,
+			&i.Effort,
 		); err != nil {
 			return nil, err
 		}
@@ -458,7 +529,7 @@ func (q *Queries) ListRunnersForUser(ctx context.Context, arg ListRunnersForUser
 }
 
 const listRunningJobs = `-- name: ListRunningJobs :many
-SELECT id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at FROM jobs WHERE runner_id = $1 AND status = 'running'
+SELECT id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at, model, effort FROM jobs WHERE runner_id = $1 AND status = 'running'
 `
 
 func (q *Queries) ListRunningJobs(ctx context.Context, runnerID *uuid.UUID) ([]Job, error) {
@@ -487,6 +558,8 @@ func (q *Queries) ListRunningJobs(ctx context.Context, runnerID *uuid.UUID) ([]J
 			&i.CreatedAt,
 			&i.StartedAt,
 			&i.FinishedAt,
+			&i.Model,
+			&i.Effort,
 		); err != nil {
 			return nil, err
 		}
@@ -500,7 +573,7 @@ func (q *Queries) ListRunningJobs(ctx context.Context, runnerID *uuid.UUID) ([]J
 
 const startJob = `-- name: StartJob :one
 UPDATE jobs SET status = 'running', branch = $2, started_at = now()
-WHERE id = $1 AND status = 'queued' RETURNING id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at
+WHERE id = $1 AND status = 'queued' RETURNING id, workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status, branch, summary, diffstat, created_at, started_at, finished_at, model, effort
 `
 
 type StartJobParams struct {
@@ -528,6 +601,8 @@ func (q *Queries) StartJob(ctx context.Context, arg StartJobParams) (Job, error)
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.Model,
+		&i.Effort,
 	)
 	return i, err
 }

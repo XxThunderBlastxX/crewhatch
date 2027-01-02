@@ -25,17 +25,20 @@ UPDATE runners SET agents = $2, repos = $3, last_seen_at = now() WHERE id = $1;
 DELETE FROM runners WHERE id = $1 AND user_id = $2;
 
 -- name: CreateJob :one
-INSERT INTO jobs (workspace_id, channel_id, message_id, requested_by, runner_id, agent, repo, task, status)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *;
+INSERT INTO jobs (workspace_id, channel_id, message_id, requested_by, runner_id, agent, model, effort, repo, task, status)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *;
 
 -- name: ApproveJob :one
-UPDATE jobs SET status = 'queued' WHERE id = $1 AND requested_by = $2 AND status = 'proposed' RETURNING *;
+UPDATE jobs SET status = 'queued', agent = $3, model = $4, effort = $5 WHERE id = $1 AND requested_by = $2 AND status = 'proposed' RETURNING *;
 
 -- name: GetJob :one
 SELECT * FROM jobs WHERE id = $1;
 
 -- name: ListJobsForMessages :many
 SELECT * FROM jobs WHERE message_id = ANY(@message_ids::uuid[]);
+
+-- name: ListJobsInChannel :many
+SELECT * FROM jobs WHERE channel_id = $1 ORDER BY created_at DESC LIMIT 10;
 
 -- name: ListQueuedJobs :many
 SELECT * FROM jobs WHERE runner_id = $1 AND status = 'queued' ORDER BY created_at;
@@ -48,7 +51,8 @@ UPDATE jobs SET status = 'running', branch = $2, started_at = now()
 WHERE id = $1 AND status = 'queued' RETURNING *;
 
 -- name: FinishJob :one
-UPDATE jobs SET status = $2, summary = $3, diffstat = $4, branch = CASE WHEN @branch::text = '' THEN branch ELSE @branch::text END, finished_at = now()
+-- The runner knows whether a branch was left. Without its word, the last known one stays.
+UPDATE jobs SET status = $2, summary = $3, diffstat = $4, branch = CASE WHEN @keep_branch::boolean THEN branch ELSE @branch::text END, finished_at = now()
 WHERE id = $1 AND status IN ('proposed', 'queued', 'running') RETURNING *;
 
 -- name: AddJobEvent :execrows

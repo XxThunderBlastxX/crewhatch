@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crewhatch/crewhatch/internal/protocol"
@@ -20,55 +23,219 @@ type Event struct {
 	Text string
 }
 
+// job is what an agent is asked to do.
+type job struct {
+	dir, task, model, effort string
+	repo                     *Repo
+}
+
 // Agent is a coding agent this runner knows how to start. The agent is always
 // the one its owner installed and signed in to, started unchanged.
 type Agent struct {
 	ID, Name, Program string
-	Args              func(dir string, repo *Repo) []string
+	Args              func(job) []string
+	// Env is added to the agent's environment.
+	Env func(*Repo) []string
 	// Read turns one line of the agent's output into progress. It also reports
-	// the agent's closing words, and what went wrong if it failed.
+	// the agent's closing words, and what went wrong if it failed. Agents
+	// without it speak ACP.
 	Read func(line []byte) (events []Event, last string, failed string)
+	// Ask finds out which models the agent offers, without using any of them.
+	// The problem is for the owner: why the agent can't work yet.
+	Ask func(ctx context.Context, program string, a *Agent, dir string) (models []protocol.Model, problem string, err error)
 }
+
+func (a *Agent) env(repo *Repo) []string {
+	if a.Env == nil {
+		return nil
+	}
+	return a.Env(repo)
+}
+
+// reading lists the git commands that Claude Code and OpenCode may run.
+var reading = []string{"git status", "git diff", "git log"}
 
 var known = []Agent{
 	{
 		ID: "claude-code", Name: "Claude Code", Program: "claude",
-		Args: func(_ string, repo *Repo) []string {
-			allow := append([]string{"Read", "Edit", "Write", "Glob", "Grep", "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(ls:*)"}, repo.Allow...)
-			return []string{
-				"--print", "--output-format", "stream-json", "--verbose",
-				"--permission-mode", "acceptEdits", "--allowedTools", strings.Join(allow, ","),
+		Args: func(j job) []string {
+			allow := []string{"Read", "Edit", "Write", "Glob", "Grep"}
+			for _, c := range append(reading, "ls") {
+				allow = append(allow, "Bash("+c+":*)")
 			}
+			args := []string{
+				"--print", "--output-format", "stream-json", "--verbose",
+				"--permission-mode", "acceptEdits", "--allowedTools", strings.Join(append(allow, j.repo.Allow...), ","),
+			}
+			if j.model != "" {
+				args = append(args, "--model="+j.model)
+			}
+			if j.effort != "" {
+				args = append(args, "--effort="+j.effort)
+			}
+			return args
 		},
-		Read: readClaude,
+		Read: readClaude, Ask: askClaude,
 	},
 	{
 		ID: "codex", Name: "Codex", Program: "codex",
-		Args: func(dir string, _ *Repo) []string {
-			return []string{"exec", "--json", "--sandbox", "workspace-write", "--cd", dir, "-"}
+		Args: func(j job) []string {
+			args := []string{"exec", "--json", "--sandbox", "workspace-write", "--cd", j.dir}
+			if j.model != "" {
+				args = append(args, "--model="+j.model)
+			}
+			if j.effort != "" {
+				args = append(args, "--config=model_reasoning_effort="+strconv.Quote(j.effort))
+			}
+			return append(args, "-")
 		},
-		Read: readCodex,
+		Read: readCodex, Ask: askCodex,
+	},
+	{
+		ID: "opencode", Name: "OpenCode", Program: "opencode",
+		Args: func(job) []string { return []string{"acp"} },
+		Env:  func(r *Repo) []string { return []string{"OPENCODE_CONFIG_CONTENT=" + openCodeRules(r)} },
+		Ask: func(ctx context.Context, program string, a *Agent, dir string) ([]protocol.Model, string, error) {
+			models, err := acpModels(ctx, program, a, dir)
+			if err == nil && len(models) == 0 {
+				return nil, "It has no model yet. Run: opencode auth login", nil
+			}
+			return models, "", err
+		},
 	},
 }
 
-// Find returns the agents installed on this computer.
-func Find(ctx context.Context) []protocol.Agent {
-	var out []protocol.Agent
-	for _, a := range known {
-		path, err := exec.LookPath(a.Program)
-		if err != nil {
+// openCodeRules keeps OpenCode inside the job's folder. Left alone it runs any
+// command without asking. The last rule that fits wins, so the order counts.
+// A denied step fails and the work goes on, while a refused question ends it.
+func openCodeRules(repo *Repo) string {
+	type rule struct{ what, effect string }
+	object := func(rules []rule, more string) string {
+		var b strings.Builder
+		for i, r := range rules {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			k, _ := json.Marshal(r.what)
+			v, _ := json.Marshal(r.effect)
+			fmt.Fprintf(&b, "%s:%s", k, v)
+		}
+		return "{" + b.String() + more + "}"
+	}
+	// It has its own tool to list other folders, which stays inside.
+	shell := []rule{{"*", "deny"}, {"pwd", "allow"}, {"ls", "allow"}, {"ls -l", "allow"}, {"ls -a", "allow"}, {"ls -la", "allow"}}
+	for _, c := range reading {
+		shell = append(shell, rule{c + " *", "allow"})
+	}
+	// Git can read and write files anywhere when it is given their place.
+	for _, c := range []string{"--output*", "--no-index*", "/*", "~*"} {
+		shell = append(shell, rule{"git * " + c, "deny"})
+	}
+	shell = append(shell, rule{"git *../*", "deny"}, rule{"git *$*", "deny"}, rule{"git *\"*", "deny"}, rule{"git *'*", "deny"})
+	for _, a := range repo.Allow {
+		c, ok := strings.CutPrefix(a, "Bash(")
+		if c, ok = strings.CutSuffix(c, ")"); !ok {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		v, err := exec.CommandContext(ctx, path, "--version").Output()
-		cancel()
-		if err != nil {
-			continue
+		if all, ok := strings.CutSuffix(c, ":*"); ok {
+			c = all + " *"
 		}
-		first, _, _ := strings.Cut(strings.TrimSpace(string(v)), "\n")
-		out = append(out, protocol.Agent{ID: a.ID, Name: a.Name, Version: first})
+		shell = append(shell, rule{c, "allow"})
+	}
+	rules := object([]rule{{"*", "deny"}, {"edit", "allow"}, {"glob", "allow"}, {"grep", "allow"}, {"list", "allow"}, {"external_directory", "deny"}},
+		`,"read":{"*":"allow","*.env":"deny","*.env.*":"deny","*.env.example":"allow"},"bash":`+object(shell, ""))
+	// A project's own settings can give an agent its own rules, which would
+	// come after the general ones. So they are set for the agent too.
+	return `{"share":"disabled","autoupdate":false,"default_agent":"build","permission":` + rules + `,"agent":{"build":{"permission":` + rules + `}}}`
+}
+
+// Installed is an agent on this computer. One that can't work has a Problem.
+type Installed struct {
+	protocol.Agent
+	path string
+}
+
+// Find looks for agents on this computer and asks each which models it offers.
+// The folder dir is where they are started for that.
+func Find(ctx context.Context, dir string) []Installed {
+	found := make([]*Installed, len(known))
+	var wg sync.WaitGroup
+	for i := range known {
+		wg.Go(func() { found[i] = known[i].find(ctx, dir) })
+	}
+	wg.Wait()
+	var out []Installed
+	for _, f := range found {
+		if f != nil {
+			out = append(out, *f)
+		}
 	}
 	return out
+}
+
+func (a *Agent) find(ctx context.Context, dir string) *Installed {
+	f := &Installed{Agent: protocol.Agent{ID: a.ID, Name: a.Name}}
+	paths := places(a.Program)
+	if len(paths) == 0 {
+		return nil
+	}
+	for _, path := range paths {
+		version, err := ask(ctx, path, dir, "", "--version")
+		if err == nil {
+			first, _, _ := strings.Cut(strings.TrimSpace(version), "\n")
+			f.path, f.Version = path, first
+			break
+		}
+	}
+	if f.path == "" {
+		f.Problem = "It is installed but doesn't start. Install it again."
+		return f
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	// Not knowing the models isn't a problem: the agent still has its default.
+	f.Models, f.Problem, _ = a.Ask(ctx, f.path, a, dir)
+	return f
+}
+
+// places lists where a program is. One that is broken can hide a good one, and
+// the agents' own installers use folders that aren't always searched.
+func places(program string) []string {
+	dirs := filepath.SplitList(os.Getenv("PATH"))
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, ".local", "bin"), filepath.Join(home, "."+program, "bin"))
+	}
+	var out []string
+	for _, d := range dirs {
+		if !filepath.IsAbs(d) {
+			continue
+		}
+		if p, err := exec.LookPath(filepath.Join(d, program)); err == nil && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// ask runs a short command of an agent and returns what it prints.
+func ask(ctx context.Context, path, dir, input string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Dir, cmd.Env, cmd.Stdin = dir, agentEnv(), strings.NewReader(input)
+	cmd.WaitDelay = time.Second
+	ownGroup(cmd)
+	out, err := cmd.Output()
+	return string(out), err
+}
+
+func pick(list []Installed, id string) *Installed {
+	for i := range list {
+		if list[i].ID == id {
+			return &list[i]
+		}
+	}
+	return nil
 }
 
 func agent(id string) *Agent {
@@ -78,6 +245,83 @@ func agent(id string) *Agent {
 		}
 	}
 	return nil
+}
+
+func askClaude(ctx context.Context, program string, _ *Agent, dir string) (models []protocol.Model, problem string, err error) {
+	// This command ends with an error when nobody is signed in, and older
+	// versions don't have it.
+	said, _ := ask(ctx, program, dir, "", "auth", "status")
+	var who struct{ LoggedIn *bool }
+	if json.Unmarshal([]byte(said), &who) == nil && who.LoggedIn != nil && !*who.LoggedIn {
+		return nil, "It needs a sign-in. Run: claude auth login", nil
+	}
+	said, err = ask(ctx, program, dir, `{"type":"control_request","request_id":"1","request":{"subtype":"initialize"}}`+"\n",
+		"--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose")
+	for line := range strings.Lines(said) {
+		var m struct {
+			Type     string
+			Response struct {
+				Response struct {
+					Models []struct {
+						Value, DisplayName    string
+						SupportedEffortLevels []string
+					}
+				}
+			}
+		}
+		if json.Unmarshal([]byte(line), &m) != nil || m.Type != "control_response" {
+			continue
+		}
+		for _, x := range m.Response.Response.Models {
+			if x.Value == "default" {
+				x.Value, x.DisplayName = "", "Default"
+			}
+			models = append(models, protocol.Model{ID: x.Value, Name: x.DisplayName, Efforts: x.SupportedEffortLevels})
+		}
+		return models, "", nil
+	}
+	return nil, "", err
+}
+
+func askCodex(ctx context.Context, program string, _ *Agent, dir string) (models []protocol.Model, problem string, err error) {
+	r, err := dial(program, []string{"app-server"}, dir, agentEnv(), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	defer r.close()
+	err = r.ask(ctx, "initialize", map[string]any{"clientInfo": map[string]any{"name": "crewhatch", "title": "Crewhatch", "version": "1"}}, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	r.tell("initialized", nil)
+	var who struct {
+		Account      json.RawMessage
+		NeedsAccount bool `json:"requiresOpenaiAuth"`
+	}
+	if r.ask(ctx, "account/read", map[string]any{}, &who) == nil && who.NeedsAccount && (len(who.Account) == 0 || string(who.Account) == "null") {
+		return nil, "It needs a sign-in. Run: codex login", nil
+	}
+	var page struct {
+		Data []struct {
+			Model, DisplayName        string
+			Hidden                    bool
+			SupportedReasoningEfforts []struct{ ReasoningEffort string }
+		}
+	}
+	if err := r.ask(ctx, "model/list", map[string]any{}, &page); err != nil {
+		return nil, "", err
+	}
+	for _, x := range page.Data {
+		if x.Hidden || x.Model == "" {
+			continue
+		}
+		m := protocol.Model{ID: x.Model, Name: x.DisplayName}
+		for _, e := range x.SupportedReasoningEfforts {
+			m.Efforts = append(m.Efforts, e.ReasoningEffort)
+		}
+		models = append(models, m)
+	}
+	return models, "", nil
 }
 
 func readClaude(line []byte) (events []Event, last, failed string) {

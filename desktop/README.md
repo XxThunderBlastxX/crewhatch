@@ -55,7 +55,7 @@ With `--features drive` and `GPUI_KIT_DRIVER=stdin` a script can click and type 
 
 1. Set the new `version` in `Cargo.toml`, run `cargo check` so `Cargo.lock` follows, and merge that into `main`.
 2. Tag it: `git tag -s desktop-v0.1.0 -m "Crewhatch for desktop 0.1.0"` and `git push origin desktop-v0.1.0`.
-3. GitHub builds, opens and tries all three, then puts them in a **draft** release with their checksums. Look at it and press Publish.
+3. GitHub builds, opens and tries all three, then puts them in a **draft** release with their checksums. Replace its text with the one in [release-notes](../release-notes), look at it and press Publish. Publish the matching server version first.
 
 While the repository is private, only people who can see it can download from its releases. The app doesn't update itself yet: people install the new version over the old one.
 

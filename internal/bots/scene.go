@@ -148,6 +148,12 @@ func (s *scene) readChannel(ctx context.Context, reply, to *db.Message) error {
 			s.say(false, "[Crewhatch] "+requestLine(m.Request, names))
 			continue
 		}
+		// Only the card reflects the current action state. Showing the receipt
+		// as an assistant example teaches models to copy it instead of calling
+		// the tool on the next request.
+		if m.BotID != nil && isApprovalNotice(text) {
+			continue
+		}
 		text += s.fileLines(m.Files)
 		if m.Status == "working" && m.Job == nil || strings.TrimSpace(text) == "" {
 			continue
@@ -270,6 +276,7 @@ func (s *scene) system(t *run) string {
 		p("- %s", n)
 	}
 	if len(s.offers) > 0 {
+		p("Use the tool for each new action. The app creates approval cards. Never simulate a card or claim an action was requested or completed without its tool result.")
 		p("Look things up with your tools instead of guessing. When a task needs a tool you don't have, say which one is missing before anything else.")
 	}
 	for _, n := range r.Needs {

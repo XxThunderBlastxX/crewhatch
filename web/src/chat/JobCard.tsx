@@ -4,15 +4,15 @@ import { useEffect, useRef, useState } from "react";
 import { call, type Job, type JobEvent, type JobStatus } from "../api";
 import { Button, Problem } from "../ui";
 import { Text } from "./Text";
+import { AgentPicker, canUse, choiceText, useChoice } from "./AgentPicker";
 import { useTeam } from "./context";
 
 const words: Record<JobStatus, string> = {
   proposed: "Waiting for your go-ahead", queued: "Waiting for the computer", running: "Working", done: "Finished", failed: "Didn't finish", stopped: "Stopped",
 };
-const agents: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex" };
 
 export function JobCard({ job }: { job: Job }) {
-  const { me, person, admin } = useTeam();
+  const { w, me, person, admin } = useTeam();
   const qc = useQueryClient();
   const live = job.status === "running";
   const [open, setOpen] = useState(live);
@@ -28,7 +28,10 @@ export function JobCard({ job }: { job: Job }) {
       return [...seen.values()].sort((a, b) => a.n - b.n);
     },
   });
-  const start = useMutation({ mutationFn: () => call("POST", `/jobs/${job.id}/start`) });
+  // A proposed job can still get another agent or model, from the computer it is for.
+  const computer = job.status === "proposed" && mine ? w.runners.find((r) => r.id === job.runner_id && canUse(r)) : undefined;
+  const { choice, pick, remember } = useChoice(computer, job.agent);
+  const start = useMutation({ mutationFn: () => call("POST", `/jobs/${job.id}/start`, choice), onSuccess: remember });
   const stop = useMutation({ mutationFn: () => call("POST", `/jobs/${job.id}/stop`) });
   const log = useRef<HTMLOListElement>(null);
   useEffect(() => { if (live) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [events.data, live]);
@@ -39,7 +42,7 @@ export function JobCard({ job }: { job: Job }) {
         <div className="flex flex-wrap items-center gap-x-2 text-sm">
           {live && <Loader size={15} className="animate-spin text-leaf" />}
           <b className={job.status === "failed" ? "text-alarm" : job.status === "done" || live ? "text-leaf" : ""}>{job.status === "proposed" && !mine ? `Waiting for ${who}` : words[job.status]}</b>
-          <span className="text-soft">{agents[job.agent] ?? job.agent} in {job.repo}, asked by {mine ? "you" : who}</span>
+          <span className="text-soft">{choiceText(computer && choice ? choice : job)} in {job.repo}, asked by {mine ? "you" : who}</span>
         </div>
         <p className="mt-2 line-clamp-6 whitespace-pre-wrap font-medium">{job.task}</p>
         {job.summary && <div className="mt-3"><Text>{job.summary}</Text></div>}
@@ -50,6 +53,7 @@ export function JobCard({ job }: { job: Job }) {
           </p>
         )}
         {job.status === "done" && !job.branch && <p className="mt-2 text-sm text-soft">No files were changed.</p>}
+        {computer && choice && <div className="mt-3"><AgentPicker runner={computer} choice={choice} onPick={pick} /></div>}
         <Problem>{start.error?.message ?? stop.error?.message}</Problem>
         {(job.status === "proposed" && mine) || ((live || job.status === "queued") && (mine || admin)) ? (
           <div className="mt-3 flex gap-2">

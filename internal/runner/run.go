@@ -76,6 +76,8 @@ type Runner struct {
 	wake   chan struct{}
 	jobs   map[string]context.CancelFunc
 	slots  chan struct{}
+	agents []Installed
+	looked time.Time
 	wg     sync.WaitGroup
 }
 
@@ -123,7 +125,10 @@ func (r *Runner) Run(ctx context.Context) error {
 func (r *Runner) connect(ctx context.Context, token string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	hi := protocol.Message{Type: protocol.Hello, Version: protocol.Version, Agents: Find(ctx)}
+	hi := protocol.Message{Type: protocol.Hello, Version: protocol.Version}
+	for _, a := range r.look(ctx) {
+		hi.Agents = append(hi.Agents, a.Agent)
+	}
 	for _, repo := range r.cfg.Repos {
 		hi.Repos = append(hi.Repos, protocol.Repo{Name: repo.Name, Branch: branchOf(ctx, repo.Path)})
 	}
@@ -218,6 +223,29 @@ func (r *Runner) connect(ctx context.Context, token string) error {
 	}
 }
 
+// look finds the agents, but not again at every lost connection.
+func (r *Runner) look(ctx context.Context) []Installed {
+	r.mu.Lock()
+	have, looked := r.agents, r.looked
+	r.mu.Unlock()
+	if time.Since(looked) < 5*time.Minute {
+		return have
+	}
+	have = r.cfg.Agents(ctx)
+	if ctx.Err() != nil {
+		return have // cut short, so it doesn't count
+	}
+	for _, a := range have {
+		if a.Problem != "" {
+			r.log("%s can't be used. %s", a.Name, a.Problem)
+		}
+	}
+	r.mu.Lock()
+	r.agents, r.looked = have, time.Now()
+	r.mu.Unlock()
+	return have
+}
+
 func (r *Runner) say(m protocol.Message) {
 	r.mu.Lock()
 	r.nextID++
@@ -261,7 +289,10 @@ func (r *Runner) start(m protocol.Message) {
 		}
 		first, _, _ := strings.Cut(m.Task, "\n")
 		r.log("Started in %s: %s", m.Repo, first)
-		r.cfg.work(ctx, m, r.say)
+		r.mu.Lock()
+		have := r.agents
+		r.mu.Unlock()
+		r.cfg.work(ctx, m, have, r.say)
 		r.log("Finished in %s: %s", m.Repo, first)
 	}()
 }

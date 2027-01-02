@@ -96,7 +96,8 @@ export function Computers({ onClose }: { onClose: () => void }) {
             <li key={r.id} className="flex items-start justify-between gap-3 p-3">
               <div className="min-w-0">
                 <b>{r.name}</b> <span className={r.online ? "text-leaf" : "text-soft"}>{r.online ? "connected" : "offline"}</span>
-                <p className="text-sm text-soft">Agents: {r.agents.map((a) => a.name).join(", ") || "none found"}</p>
+                <p className="text-sm text-soft">Agents: {r.agents.filter((a) => !a.problem).map((a) => a.name).join(", ") || "none ready"}</p>
+                {r.agents.filter((a) => a.problem).map((a) => <p key={a.id} className="text-sm text-alarm">{a.name}: {a.problem} Then restart the runner.</p>)}
                 <p className="text-sm text-soft">Repositories: {r.repos.map((x) => x.name).join(", ") || "none allowed yet"}</p>
               </div>
               <Button look="danger" onClick={() => remove.mutate(r.id)} disabled={remove.isPending}>Remove</Button>

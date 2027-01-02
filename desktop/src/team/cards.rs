@@ -329,8 +329,16 @@ impl Team {
         let agent = match j.agent.as_str() {
             "claude-code" => "Claude Code",
             "codex" => "Codex",
+            "opencode" => "OpenCode",
             other => other,
         };
+        let mut agent = agent.to_string();
+        if !j.model.is_empty() {
+            agent = format!("{agent}, {}", j.model);
+        }
+        if !j.effort.is_empty() {
+            agent = format!("{agent}, {} effort", j.effort);
+        }
         let changed = j.diffstat.lines().last().unwrap_or_default().trim();
         let to = |what| format!("/jobs/{}/{what}", j.id);
         let mut list = vec![];

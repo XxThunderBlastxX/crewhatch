@@ -465,7 +465,11 @@ func sh(t *testing.T, dir, script string) string {
 
 const fakeClaude = `#!/bin/sh
 [ "$1" = "--version" ] && { echo "9.9.9 (Fake Claude)"; exit 0; }
+[ "$1" = "auth" ] && { echo '{"loggedIn":true}'; exit 0; }
 task=$(cat)
+case "$task" in *control_request*)
+echo '{"type":"control_response","response":{"response":{"models":[{"value":"sonnet","displayName":"Sonnet","supportedEffortLevels":["low","high"]},{"value":"haiku","displayName":"Haiku"}]}}}'; exit 0;;
+esac
 line() { printf '%s\n' "$1"; }
 line '{"type":"system","subtype":"init"}'
 line '{"type":"assistant","message":{"content":[{"type":"text","text":"Looking at the code."}]}}'
@@ -473,7 +477,7 @@ case "$task" in
 *slow*) echo half > half.txt; sleep 60 & wait;;
 *crash*) echo "it broke" >&2; exit 3;;
 *nothing*) ;;
-*) echo done > "made by $$.txt"; line "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Write\",\"input\":{\"file_path\":\"$PWD/new.txt\"}}]}}";;
+*) echo "$*" > "made by $$.txt"; line "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Write\",\"input\":{\"file_path\":\"$PWD/new.txt\"}}]}}";;
 esac
 line '{"type":"result","subtype":"success","is_error":false,"result":"All done."}'
 `
@@ -486,6 +490,7 @@ func (p *person) computer(ws string) (runnerID, repo string, stop func()) {
 	bin := filepath.Join(home, "bin")
 	os.MkdirAll(bin, 0o755)
 	os.WriteFile(filepath.Join(bin, "claude"), []byte(fakeClaude), 0o755)
+	p.t.Setenv("HOME", home) // not the real agents of whoever runs the tests
 	p.t.Setenv("PATH", bin+":/usr/bin:/bin")
 	p.t.Setenv("CREWHATCH_RUNNER_HOME", filepath.Join(home, "runner"))
 	p.t.Setenv("CREWHATCH_TOKEN_FILE", "1")
@@ -602,6 +607,60 @@ func TestJobStopFailureAndNoChanges(t *testing.T) {
 	eventually(t, "done", func() bool { return a.job(general, none)["status"] == "done" })
 	if out := sh(t, repo, "git branch --list 'crewhatch/nothing*'"); out != "" {
 		t.Errorf("an empty branch was left: %s", out)
+	}
+	if b := a.job(general, none)["branch"]; b != "" {
+		t.Errorf("the job still names a branch that is gone: %v", b)
+	}
+}
+
+func TestPickingAModel(t *testing.T) {
+	w := start(t, scripted(func(ctx context.Context, r model.Request) (string, error) {
+		in, _ := json.Marshal(obj{"computer": "Laptop", "repo": "shop", "agent": "claude-code", "task": "Add search"})
+		r.CallTool(ctx, "propose_coding_job", in)
+		return "Have a look.", nil
+	}))
+	a := w.signup("Asha")
+	ws, general := a.team("engineer")
+	rid, repo, _ := a.computer(ws)
+	models := a.do(200, "GET", "/api/workspaces/"+ws, nil)["runners"].([]any)[0].(obj)["agents"].([]any)[0].(obj)["models"].([]any)
+	if len(models) != 2 || models[0].(obj)["name"] != "Sonnet" {
+		t.Fatalf("got %v", models)
+	}
+	at := "/api/channels/" + general + "/jobs"
+	ask := func(model, effort string) obj {
+		return obj{"runner_id": rid, "repo": "shop", "agent": "claude-code", "task": "Tidy up", "model": model, "effort": effort}
+	}
+	for _, bad := range []obj{ask("opus", ""), ask("--dangerously-skip-permissions", ""), ask("haiku", "high"), ask("", "high"), ask("sonnet", "huge")} {
+		a.do(400, "POST", at, bad)
+	}
+	used := func(j obj) string { return sh(t, repo, "git show "+j["branch"].(string)+" | grep '^+--print'") }
+
+	id := a.do(201, "POST", at, ask("sonnet", "high"))["id"].(string)
+	eventually(t, "done", func() bool { return a.job(general, id)["status"] == "done" })
+	j := a.job(general, id)
+	if got := used(j); j["model"] != "sonnet" || j["effort"] != "high" || !strings.HasSuffix(got, "--model=sonnet --effort=high") {
+		t.Errorf("got %v with %s", j, got)
+	}
+
+	// The person can change what a teammate proposed, and only to what is there.
+	a.say(general, "@Engineer add search please")
+	var job obj
+	eventually(t, "proposal", func() bool {
+		for _, m := range a.messages(general, "") {
+			if j, ok := m["job"].(obj); ok && j["status"] == "proposed" {
+				job = j
+			}
+		}
+		return job != nil
+	})
+	path := "/api/jobs/" + job["id"].(string) + "/start"
+	a.do(400, "POST", path, obj{"agent": "codex"})
+	a.do(400, "POST", path, obj{"agent": "claude-code", "model": "opus"})
+	a.do(204, "POST", path, obj{"agent": "claude-code", "model": "haiku"})
+	eventually(t, "done", func() bool { return a.job(general, job["message_id"].(string))["status"] == "done" })
+	j = a.job(general, job["message_id"].(string))
+	if got := used(j); j["model"] != "haiku" || !strings.HasSuffix(got, "--model=haiku") {
+		t.Errorf("got %v with %s", j, got)
 	}
 }
 

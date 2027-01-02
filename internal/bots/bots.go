@@ -506,7 +506,7 @@ func (e *Engine) codingTool(r *run, computers []db.Runner) *tool {
 			Properties: map[string]any{
 				"computer": map[string]any{"type": "string", "description": "The computer's name, exactly as listed"},
 				"repo":     map[string]any{"type": "string", "description": "The repository's name, exactly as listed"},
-				"agent":    map[string]any{"type": "string", "description": "The coding agent's id, exactly as listed"},
+				"agent":    map[string]any{"type": "string", "description": "The coding agent's id, exactly as listed. Use the one they asked for, or else the first. They can change it and pick its model before they press Start."},
 				"task":     map[string]any{"type": "string", "description": "The whole task for the coding agent: the goal, the limits people gave, and how to check the result"},
 			},
 			Required: []string{"computer", "repo", "agent", "task"},
@@ -528,7 +528,7 @@ func (e *Engine) codingTool(r *run, computers []db.Runner) *tool {
 				}
 				_, err := e.Jobs.Start(ctx, jobs.Ask{
 					Channel: c, Bot: bot.ID, User: user, Runner: r.ID,
-					Repo: in.Repo, Agent: in.Agent, Task: in.Task, Proposed: true, Thread: thread,
+					Repo: in.Repo, Choice: jobs.Choice{Agent: in.Agent}, Task: in.Task, Proposed: true, Thread: thread,
 				})
 				var m *jobs.Mistake
 				if errors.As(err, &m) {

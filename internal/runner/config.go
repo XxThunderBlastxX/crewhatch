@@ -2,6 +2,7 @@
 package runner
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,8 +16,8 @@ import (
 type Repo struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
-	// Allow lists extra commands Claude Code may run here without asking, in
-	// its own format, such as "Bash(npm test:*)".
+	// Allow lists extra commands Claude Code and OpenCode may run here, in
+	// Claude Code's format, such as "Bash(npm test:*)".
 	Allow []string `json:"allow,omitempty"`
 }
 
@@ -60,6 +61,14 @@ func Open() (*Config, error) {
 }
 
 func (c *Config) Dir() string { return c.dir }
+
+// Agents finds the coding agents on this computer. They are asked from an empty
+// folder, so that no project's settings change the answer.
+func (c *Config) Agents(ctx context.Context) []Installed {
+	dir := filepath.Join(c.dir, "empty")
+	os.MkdirAll(dir, 0o700)
+	return Find(ctx, dir)
+}
 
 func (c *Config) Save() error {
 	data, err := json.MarshalIndent(c, "", "  ")

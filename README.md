@@ -95,14 +95,16 @@ Files are kept in PostgreSQL, so one backup covers them too. Leave disk space fo
 
 ## Connect a computer for coding jobs
 
-Press **Connect a computer** in the app and follow the three commands it shows. You need Claude Code or Codex installed and signed in there.
+Press **Connect a computer** in the app and follow the three commands it shows. You need Claude Code, Codex or OpenCode installed and signed in there. The app lists the ones it finds and says what is wrong with any it can't use.
 
+- **Pick the agent and model** when you start a job, or on the card when a bot suggests one. The models come from the agent itself, so they are the ones your account has. Claude Code and Codex also let you pick how hard they think. Your last choice on each computer is remembered in your browser.
 - Jobs run only on the computer of the person who asked, with their own agent. An admin can't start one on yours.
 - Only repositories you add can be used. The server learns their names, never their folders.
 - Each job gets its own copy of the files on a new `crewhatch/…` branch. Your open files aren't touched, and nothing is pushed or merged.
 - When a bot suggests a job, nothing runs until you press **Start on my computer**.
-- Claude Code may read and edit files, and run a few read-only commands. To let it run your tests, allow that command when you add the repository: `crewhatch-runner repo add ~/code/shop --allow "Bash(npm test:*)"`.
-- A coding agent can still read files that you can read. Don't add repositories whose contents you don't trust.
+- Claude Code and OpenCode may read and edit files, and run a few read-only commands. To let them run your tests, allow that command when you add the repository: `crewhatch-runner repo add ~/code/shop --allow "Bash(npm test:*)"`. Codex runs commands in its own sandbox instead.
+- OpenCode is kept to the job's own files, even if the project's settings allow more. It is started through the [Agent Client Protocol](https://agentclientprotocol.com).
+- Claude Code and Codex can still read files that you can read, and a command you allowed, in any of them, can do anything you can. Don't add repositories whose contents you don't trust.
 
 ## Give teammates their tools
 
@@ -164,7 +166,7 @@ Run `docker compose up -d --build`. The first run builds pgvector for PostgreSQL
 | Channels, private channels, tags, private chats, threads, files, search, notifications, live updates | Pop-ups while the app is closed, teammates reading pictures and PDFs |
 | AI provider and model for each team, set up in the app | A different model for each teammate |
 | Built-in Excel files, tools with an MCP address, approvals, activity log | Browser sign-in (OAuth) for tools, personal connections, built-in team files, deleting Excel rows |
-| Coding jobs with Claude Code and Codex | Pull requests, other agents, a shared runner |
+| Coding jobs with Claude Code, Codex and OpenCode, with a choice of model | Pull requests, other agents, a shared runner |
 | Teammates asking each other, limits, Stop, team memory | Scheduled tasks |
 | | The GPUI desktop app |
 

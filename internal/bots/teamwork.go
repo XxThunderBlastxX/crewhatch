@@ -44,8 +44,9 @@ type run struct {
 	request *db.BotRequest // set when a teammate asked
 	above   []uuid.UUID    // bots that wait for this one
 
-	approvals int    // cards requested in this turn, including delegated work
-	ended     string // how an asked bot closed the request early, and its words
+	failures  map[uuid.UUID]int // of connected tools, shared with the bots it asks
+	approvals int               // cards requested in this turn, including delegated work
+	ended     string            // how an asked bot closed the request early, and its words
 	words     string
 }
 
@@ -460,7 +461,7 @@ func answered(who, answer string) string {
 func (e *Engine) handle(ctx context.Context, r *run, to *db.Bot, q *db.BotRequest) (string, bool) {
 	sub := &run{
 		task: r.task, meter: r.meter, channel: r.channel, bot: to, role: e.Catalog.Role(to.RoleID),
-		reply: &db.Message{ID: q.MessageID, ChannelID: r.channel.ID, ThreadID: r.reply.ThreadID}, request: q, above: append(slices.Clone(r.above), r.bot.ID),
+		reply: &db.Message{ID: q.MessageID, ChannelID: r.channel.ID, ThreadID: r.reply.ThreadID}, request: q, above: append(slices.Clone(r.above), r.bot.ID), failures: r.failures,
 	}
 	most := askTime
 	if end, ok := ctx.Deadline(); ok {

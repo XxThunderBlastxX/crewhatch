@@ -49,6 +49,8 @@ export type Message = {
   id: string; channel_id: string; seq: number; rev: number; user_id: string | null; bot_id: string | null;
   body: string; status: "working" | "done" | "error"; client_id: string | null; created_at: string; job?: Job; action?: Action;
   task?: Task; request?: BotRequest; notes?: Note[]; files?: FileInfo[];
+  /** Tools a teammate really read from for this message. untooled: it gives a link, but no tool stands behind it. */
+  used?: { source: string; done: number; failed: number }[]; untooled?: boolean;
   thread_id: string | null; thread?: { replies: number; last_at: string; user_ids: string[]; bot_ids: string[] };
 };
 export type FileInfo = { id: string; channel_id: string; user_id: string; message_id: string | null; name: string; kind: string; size: number; deleted: boolean };

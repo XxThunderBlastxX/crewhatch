@@ -148,12 +148,18 @@ func (w withKey) RoundTrip(r *http.Request) (*http.Response, error) {
 	res, err := w.next.RoundTrip(r)
 	if err == nil && (res.StatusCode == 401 || res.StatusCode == 403) {
 		res.Body.Close()
+		if w.t.key == "" {
+			return nil, errNoKey
+		}
 		return nil, errRefused
 	}
 	return res, err
 }
 
-var errRefused = errors.New("the key was refused")
+var (
+	errRefused = errors.New("the key was refused")
+	errNoKey   = errors.New("it was refused without a key")
+)
 
 func (d *dialer) open(ctx context.Context, t target) (*mcp.ClientSession, error) {
 	c := *d.http
@@ -256,6 +262,8 @@ func explain(err error) error {
 		return m
 	case errors.Is(err, errRefused):
 		return mistake("It refused the key. Check the key and what it is allowed to do.")
+	case errors.Is(err, errNoKey):
+		return mistake("It didn't let Crewhatch in, and no key was given. Check the address. If the tool needs a key, add it.")
 	case errors.Is(err, ErrInside):
 		return mistake("That address is inside a private network. Whoever runs this server can allow it with CREWHATCH_LOCAL_TOOLS.")
 	case errors.Is(err, ErrMoved):

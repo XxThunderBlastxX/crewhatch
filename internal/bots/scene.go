@@ -67,7 +67,7 @@ func (e *Engine) scene(ctx context.Context, r *run, query string) (*scene, error
 	if s.guests, err = e.Chat.Q.HasGuests(ctx, c.ID); err != nil {
 		return nil, err
 	}
-	s.turn = tools.Turn{Channel: c, Bot: r.bot, User: asker, Reply: r.reply.ID, Thread: r.reply.ThreadID}
+	s.turn = tools.Turn{Channel: c, Bot: r.bot, User: asker, Reply: r.reply.ID, Thread: r.reply.ThreadID, Failures: r.failures}
 	if s.offers, s.notes, err = e.Tools.Offers(ctx, s.turn); err != nil {
 		return nil, err
 	}
@@ -246,6 +246,7 @@ func (s *scene) system(t *run) string {
 		p("Memory is read-only for this answer. Never claim you saved a note.")
 	}
 	p("Say so when you are guessing or don't know. Never claim to have done something you didn't do.")
+	p("Name a source or give a link only if a tool, a file or someone in this chat gave it to you. When you answer from memory, say that you didn't look it up.")
 	p("\n# Your rules")
 	for _, rule := range r.Rules {
 		p("- %s", rule)

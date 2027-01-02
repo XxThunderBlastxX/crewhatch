@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"regexp"
 	"slices"
 	"sync"
 
@@ -27,9 +28,27 @@ type Message struct {
 	Request *db.BotRequest `json:"request,omitempty"`
 	Notes   []db.Note      `json:"notes,omitempty"`
 	Files   []db.File      `json:"files,omitempty"`
+	// Used is what a bot really read with its tools for this message. Untooled
+	// is set when it gives a link and no tool stands behind the message, so a
+	// source the model made up doesn't look like one it read.
+	Used     []Used `json:"used,omitempty"`
+	Untooled bool   `json:"untooled,omitempty"`
 	// Thread is set on a message people replied to.
 	Thread *db.ListThreadsForMessagesRow `json:"thread,omitempty"`
 }
+
+// Used is one tool, and how often it worked and didn't.
+type Used struct {
+	Source string `json:"source"`
+	Done   int64  `json:"done"`
+	Failed int64  `json:"failed"`
+}
+
+func worked(used []Used) bool {
+	return slices.ContainsFunc(used, func(u Used) bool { return u.Done > 0 })
+}
+
+var link = regexp.MustCompile(`(?i)\bhttps?://`)
 
 // Job is the coding job a message carries.
 type Job struct {
@@ -213,6 +232,31 @@ func (s *Service) Views(ctx context.Context, list []db.Message) ([]Message, erro
 	for _, n := range notes {
 		m := &out[at[*n.SourceID]]
 		m.Notes = append(m.Notes, n)
+	}
+	lookups, err := s.Q.ListLookupsForMessages(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range lookups {
+		m := &out[at[l.ReplyID]]
+		m.Used = append(m.Used, Used{l.Source, l.Done, l.Failed})
+	}
+	var links []uuid.UUID
+	for _, id := range ids {
+		m := &out[at[id]]
+		if m.Status != "working" && !worked(m.Used) && (link.MatchString(m.Body) || m.Request != nil && link.MatchString(m.Request.Answer)) {
+			links = append(links, id)
+		}
+	}
+	if len(links) == 0 {
+		return out, nil
+	}
+	without, err := s.Q.ListMessagesWithoutTools(ctx, links)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range without {
+		out[at[id]].Untooled = true
 	}
 	return out, nil
 }

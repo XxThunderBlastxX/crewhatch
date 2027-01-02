@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { Bookmark, Loader, Square } from "lucide-react";
+import { Bookmark, Loader, Plug, Square, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { call, said, type BotRequest, type Message, type Note, type Task } from "../api";
 import { usePartial } from "../live";
@@ -54,6 +54,7 @@ export function RequestCard({ m, request: q }: { m: Message; request: BotRequest
           <div className={`min-w-0 flex-1 ${q.status === "failed" ? "text-alarm" : ""}`}>
             <div className={long && !all ? "max-h-48 overflow-hidden mask-b-from-60%" : ""}><Text>{answer}</Text></div>
             {long && <Button look="quiet" className="-ml-3 mt-1 text-sm" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show less" : "Show all"}</Button>}
+            <Sources m={m} />
           </div>
         </div>
       )}
@@ -73,6 +74,22 @@ export function TaskLine({ task: t }: { task: Task }) {
       <Button className="px-2.5! py-1! text-sm" disabled={stop.isPending} onClick={() => stop.mutate()}><Square size={12} fill="currentColor" />Stop</Button>
       <Problem>{stop.error && said(stop.error)}</Problem>
     </div>
+  );
+}
+
+/** Which tools an answer really came from. The server knows, so the model can't make this up. */
+export function Sources({ m }: { m: Message }) {
+  if (m.status === "working") return null;
+  const worked = m.used?.filter((u) => u.done > 0) ?? [];
+  const broken = m.used?.filter((u) => u.done === 0) ?? [];
+  const names = (list: typeof worked) => list.map((u) => u.source).join(", ");
+  const line = "mt-1.5 flex items-start gap-2 text-sm text-soft";
+  return (
+    <>
+      {worked.length > 0 && <p className={line}><Plug size={15} className="mt-0.5 shrink-0" />Used {names(worked)}</p>}
+      {broken.length > 0 && <p className={line}><TriangleAlert size={15} className="mt-0.5 shrink-0 text-alarm" />Tried {names(broken)}, but it didn't work</p>}
+      {m.untooled && <p className={line}><TriangleAlert size={15} className="mt-0.5 shrink-0 text-alarm" />No connected tool backs up this answer, so check its links</p>}
+    </>
   );
 }
 

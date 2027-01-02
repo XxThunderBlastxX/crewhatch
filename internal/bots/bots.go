@@ -287,14 +287,27 @@ type tool struct {
 	call func(context.Context, json.RawMessage) (string, bool)
 }
 
+const (
+	approvalNotice  = "Approval requested. Review the action card below. The action can only run after approval."
+	approvalNotices = "Approval requested. Review the action cards below. Each action needs separate approval."
+)
+
+func isApprovalNotice(text string) bool {
+	text = strings.TrimSpace(text)
+	return text == approvalNotice || text == approvalNotices
+}
+
 // think lets the model answer, with every tool this bot may use right now.
 func (e *Engine) think(ctx context.Context, r *run, s *scene) (string, error) {
+	// A tool can require approval even if its rule changed after the model
+	// saw it. Use the gateway's actual decision, never the model's wording.
+	s.turn.OnApprovalRequested = func() { r.approvals++ }
 	var last time.Time
 	req := model.Request{
 		System: s.system(r),
 		Turns:  s.turns,
 		OnText: func(text string) {
-			if time.Since(last) < 80*time.Millisecond {
+			if r.approvals > 0 || isApprovalNotice(text) || time.Since(last) < 80*time.Millisecond {
 				return
 			}
 			last = time.Now()
@@ -354,6 +367,17 @@ func (e *Engine) think(ctx context.Context, r *run, s *scene) (string, error) {
 	}
 	if errors.Is(err, errEnded) {
 		err = nil
+	}
+	// A person can decide while the model is still writing. Keep this
+	// receipt true even then. The card shows the current state and carryOn
+	// reports the result in a separate turn.
+	switch {
+	case r.approvals == 1:
+		text = approvalNotice
+	case r.approvals > 1:
+		text = approvalNotices
+	case isApprovalNotice(text):
+		text = "I didn't create an approval request in this reply. Check the activity log before retrying."
 	}
 	return text, err
 }

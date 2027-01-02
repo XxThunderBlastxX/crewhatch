@@ -44,8 +44,9 @@ type run struct {
 	request *db.BotRequest // set when a teammate asked
 	above   []uuid.UUID    // bots that wait for this one
 
-	ended string // how an asked bot closed the request early, and its words
-	words string
+	approvals int    // cards requested in this turn, including delegated work
+	ended     string // how an asked bot closed the request early, and its words
+	words     string
 }
 
 var (
@@ -477,6 +478,7 @@ func (e *Engine) handle(ctx context.Context, r *run, to *db.Bot, q *db.BotReques
 		s.readRequest(q, r.bot.Name)
 		return e.think(turn, sub, s)
 	}()
+	r.approvals += sub.approvals
 	text, err = strings.TrimSpace(text), stopped(turn, err)
 
 	end := db.FinishBotRequestParams{ID: q.ID, Status: "done", Answer: text}

@@ -172,7 +172,7 @@ func TestHROnExcelThenOnConnectedTool(t *testing.T) {
 		t.Fatalf("state %v", s)
 	}
 	reply, card := h.ask(h.asha, h.dm, addPriya)
-	if !strings.HasPrefix(reply, "tool said: Not done yet") || card["status"] != "waiting" || card["title"] != "Add to People\nName: Priya\nRole: Designer" {
+	if !strings.HasPrefix(reply, "Approval requested.") || card["status"] != "waiting" || card["title"] != "Add to People\nName: Priya\nRole: Designer" {
 		t.Fatalf("got %q, %v", reply, card)
 	}
 	if r, _ := h.ask(h.asha, h.dm, `use read_rows {"sheet":"People"}`); strings.Contains(r, "Priya") {
@@ -216,6 +216,18 @@ func TestHROnExcelThenOnConnectedTool(t *testing.T) {
 	if hr.names() != "Ravi" {
 		t.Fatalf("added %q, want Ravi once", hr.names())
 	}
+
+	// The card finishes before the approval follow-up. Don't mistake the
+	// follow-up for the answer to the next question when the server is busy.
+	eventually(t, "the bot reports the approved MCP action", func() bool {
+		for _, m := range h.asha.messages(h.dm, "") {
+			body, _ := m["body"].(string)
+			if strings.HasPrefix(body, "carried on after:") && strings.Contains(body, "Result: added Ravi") {
+				return true
+			}
+		}
+		return false
+	})
 
 	hr.set(true)
 	if r, _ := h.ask(h.asha, h.dm, "use list_people {}"); !strings.Contains(r, "failed: Our HR didn't work") {
@@ -401,4 +413,86 @@ func TestInterruptedReplyIsNotRepeated(t *testing.T) {
 	if runs != 1 {
 		t.Errorf("ran %d times, want once", runs)
 	}
+}
+
+// A model can describe a submitted change as completed even when the workbook
+// hasn't changed. Check both the saved message and live WebSocket text.
+func TestPendingSalesApproval(t *testing.T) {
+	t.Parallel()
+	const misleading = "Added Northwind to Deals."
+	w := start(t, scripted(func(ctx context.Context, r model.Request) (string, error) {
+		for _, turn := range r.Turns {
+			if turn.Bot && strings.Contains(turn.Text, "Approval requested.") {
+				t.Error("server receipt shown as model output")
+			}
+		}
+		if strings.Contains(last(r), "actions you asked for were decided") {
+			return "The deal is saved.", nil
+		}
+		company := "Northwind"
+		if strings.Contains(last(r), "Birch") {
+			company = "Birch"
+		}
+		use(ctx, r, "crm-add_row", obj{"sheet": "Deals", "values": obj{"Company": company}})
+		r.OnText(misleading)
+		return misleading, nil
+	}))
+	a := w.signup("Asha")
+	ws, ch := a.team("sales")
+	bot := a.do(200, "GET", "/api/workspaces/"+ws, nil)["bots"].([]any)[0].(obj)["id"].(string)
+	a.do(204, "PUT", "/api/workspaces/"+ws+"/bots/"+bot+"/tools/crm", obj{"option_id": "spreadsheet"})
+	live := a.watch(ws)
+	seq := a.say(ch, "@Sales add Northwind")["seq"].(float64)
+	var id string
+	eventually(t, "the approval card and reply", func() bool {
+		var reply string
+		for _, m := range a.messages(ch, "") {
+			if card, ok := m["action"].(obj); ok && card["status"] == "waiting" {
+				id = card["id"].(string)
+			} else if m["seq"].(float64) > seq && m["bot_id"] == bot && m["status"] == "done" {
+				reply = m["body"].(string)
+			}
+		}
+		if id == "" || reply == "" {
+			return false
+		}
+		if strings.Contains(reply, misleading) || !strings.Contains(reply, "Approval requested") {
+			t.Errorf("pending reply: %s", reply)
+		}
+		return true
+	})
+	if live.count("partial", func(d obj) bool { return d["body"] == misleading }) != 0 {
+		t.Error("streamed a false success")
+	}
+	a.do(204, "POST", "/api/actions/"+id+"/approve", nil)
+	eventually(t, "normal follow-up after approval", func() bool {
+		for _, m := range a.messages(ch, "") {
+			if m["body"] == "The deal is saved." {
+				return true
+			}
+		}
+		return false
+	})
+	seq = a.say(ch, "@Sales add Birch")["seq"].(float64)
+	eventually(t, "a separate approval for the second deal", func() bool {
+		for _, m := range a.messages(ch, "") {
+			if card, ok := m["action"].(obj); ok && m["seq"].(float64) > seq && card["id"] != id && card["status"] == "waiting" && strings.Contains(card["title"].(string), "Birch") {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestModelCannotReplayApprovalReceipt(t *testing.T) {
+	t.Parallel()
+	w := start(t, scripted(func(ctx context.Context, r model.Request) (string, error) {
+		const copied = "Approval requested. Review the action card below. The action can only run after approval."
+		r.OnText(copied)
+		return copied, nil
+	}))
+	a := w.signup("Asha")
+	_, ch := a.team("sales")
+	_, messages := a.run(ch, "@Sales add Birch")
+	answer(t, messages, "I didn't create an approval request")
 }
